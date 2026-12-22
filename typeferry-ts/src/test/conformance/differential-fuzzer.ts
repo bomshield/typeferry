@@ -1466,6 +1466,21 @@ export function evaluateSecurityInvariants(
           )
           break
         }
+        // Per PROTOCOL.md#7.3, rpc:logout is protected: unauthenticated sockets
+        // reject it without evicting existing public room subscriptions.
+        if (!state.authenticated) {
+          if (outObs.acknowledged) {
+            violations.push(
+              `[${targetName}] step #${i}: unauthenticated slot ${action.slot} succeeded at protected rpc:logout`,
+            )
+          }
+          break
+        }
+        if (!outObs.acknowledged) {
+          violations.push(
+            `[${targetName}] step #${i}: authenticated slot ${action.slot} failed rpc:logout`,
+          )
+        }
         state.authenticated = false
         state.subscribed.clear()
         break

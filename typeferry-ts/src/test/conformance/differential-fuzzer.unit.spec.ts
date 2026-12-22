@@ -38,6 +38,7 @@ function simulateCompliantExecution(
   options: {
     readonly leakAfterLogout?: boolean
     readonly allowEvilHttpOrigin?: boolean
+    readonly allowUnauthenticatedLogout?: boolean
     readonly leakClients?: number
   } = {},
 ): TraceExecutionResult {
@@ -189,6 +190,14 @@ function simulateCompliantExecution(
         const s = slots.get(action.slot)
         if (!s?.connected) {
           observations.push({ kind: 'ws.logout', skipped: true })
+          break
+        }
+        if (!s.authenticated && !options.allowUnauthenticatedLogout) {
+          observations.push({
+            kind: 'ws.logout',
+            skipped: false,
+            acknowledged: false,
+          })
           break
         }
         s.authenticated = false
@@ -379,5 +388,54 @@ describe('differential-fuzzer unit self-tests', () => {
     expect(evaluateSecurityInvariants([], leaked, 'leak-check')).toEqual([
       '[leak-check] leaked active clientCount=2 after disconnect',
     ])
+  })
+
+  it('preserves public subscriptions when unauthenticated rpc:logout is rejected and flags non-compliant logout acks', async () => {
+    const trace: FuzzAction[] = [
+      { kind: 'ws.connect', slot: 'c0', origin: 'allowed', token: 'valid', uuidMode: 'fresh' },
+      { kind: 'ws.logout', slot: 'c0' },
+      { kind: 'ws.subscribe', slot: 'c0', event: 'public.ping', channel: 'a:b' },
+      { kind: 'ws.logout', slot: 'c0' },
+      { kind: 'server.emit', event: 'public.ping', channel: 'a:b', payloadTag: 'alpha' },
+      { kind: 'ws.disconnect', slot: 'c0' },
+    ]
+
+    const compliantExecutor: DifferentialTargetExecutor = {
+      name: 'compliant-mock',
+      async executeTrace(_setup, actions) {
+        return simulateCompliantExecution(actions)
+      },
+    }
+
+    const okResult = await runDifferentialFuzzSeed({
+      seed: 202635300,
+      executors: [compliantExecutor],
+      actions: trace,
+    })
+    expect(okResult.ok).toBe(true)
+
+    const permissiveLogoutResult = simulateCompliantExecution(trace, {
+      allowUnauthenticatedLogout: true,
+    })
+    const unauthViolations = evaluateSecurityInvariants(
+      trace,
+      permissiveLogoutResult,
+      'unauth-logout-mock',
+    )
+    expect(unauthViolations.some(v => v.includes('protected rpc:logout'))).toBe(true)
+
+    const failedAuthLogout: TraceExecutionResult = {
+      observations: [
+        { kind: 'ws.connect', upgradeRejected: false, authenticated: true },
+        { kind: 'ws.logout', skipped: false, acknowledged: false },
+      ],
+      cleanup: { clientCount: 0, leakedRooms: [] },
+    }
+    const authViolations = evaluateSecurityInvariants(
+      trace.slice(0, 2),
+      failedAuthLogout,
+      'auth-logout-fail-mock',
+    )
+    expect(authViolations.some(v => v.includes('failed rpc:logout'))).toBe(true)
   })
 })
