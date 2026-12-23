@@ -185,7 +185,7 @@
     "lint:fix": "eslint src/ --fix"
   },
   "dependencies": {
-    "@eslint-react/eslint-plugin": "^5.30.8",
+    "@eslint-react/eslint-plugin": "^5.30.9",
     "@eslint/js": "^10.0.1",
     "@hono/node-server": "^2.1.11",
     "@tailwindcss/vite": "^4.3.5",
@@ -193,9 +193,9 @@
     "@vitest/browser": "4.1.12",
     "@vitest/browser-playwright": "4.1.12",
     "esbuild": "0.28.2",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "eslint-plugin-import-x": "^4.19.1",
+    "eslint-plugin-import-x": "^4.20.1",
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-security": "^4.2.1",
@@ -203,7 +203,7 @@
     "globals": "^17.15.0",
     "hono": "^5.0.3",
     "playwright": "1.66.0",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4.3.3",
     "typescript-eslint": "^8.75.0",
@@ -245,9 +245,9 @@
     }
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3",
-    "@capacitor/core": "^8.6.3",
-    "@capacitor/ios": "^8.6.3",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/ios": "^8.7.1",
     "@react-oauth/google": "^0.13.5",
     "@simplewebauthn/browser": "^14.2.0",
     "@simplewebauthn/server": "^14.2.1",
