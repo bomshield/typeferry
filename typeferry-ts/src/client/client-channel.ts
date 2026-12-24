@@ -55,6 +55,12 @@ export class ClientChannel extends EventEmitter2 {
         clearTimeout(this.subscribeDebounceTimeout)
         this.subscribeDebounceTimeout = undefined
       }
+      // Wait for Client.initialize() -> resubscribeAllChannels() when auth is
+      // still pending so queued rpc:on calls cannot occupy the subscription
+      // semaphore before the socket authenticates.
+      if (client.initialized === false) {
+        return
+      }
     } else if (this.unsubscribeDebounceTimeout) {
       clearTimeout(this.unsubscribeDebounceTimeout)
       this.unsubscribeDebounceTimeout = undefined
@@ -111,6 +117,7 @@ export class ClientChannel extends EventEmitter2 {
           {
             http: false,
             httpFallback: false,
+            ignoreInit: true,
             timeout: SUBSCRIPTION_COMMIT_TIMEOUT_MS,
             signal: controller.signal,
           },

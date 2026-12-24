@@ -498,4 +498,74 @@ describe('Client transport v0.44.0 extensions', () => {
     ch.cancelPendingCommits()
     await unsub
   })
+
+  it('defers serialized rpc:on commits without deadlocking when auth takes longer than debounce', async () => {
+    vi.useFakeTimers()
+    const sockets: FakeSocket[] = []
+
+    const client = track(
+      new Client({
+        backend: 'https://api.example.test',
+        ws: {
+          autoConnect: false,
+          maxConcurrentSubscriptions: 1,
+          socketFactory: url => {
+            const socket = new FakeSocket(url)
+            sockets.push(socket)
+            return socket as unknown as WebSocket
+          },
+        },
+      }),
+    )
+
+    const ch1 = client.channel('one')!
+    const ch2 = client.channel('two')!
+    const ch3 = client.channel('three')!
+    const ready: string[] = []
+    for (const ch of [ch1, ch2, ch3]) {
+      ch.on(TypeFerryEvents.SUBSCRIPTION_READY, () => ready.push(ch.name))
+    }
+
+    const p1 = ch1.subscribe('changed')
+    const p2 = ch2.subscribe('changed')
+    const p3 = ch3.subscribe('changed')
+
+    // Exceed the 100ms debounce before authentication finishes.
+    await vi.advanceTimersByTimeAsync(250)
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0]!.sent).toHaveLength(0)
+
+    sockets[0]!.open()
+    sockets[0]!.receive({ t: 'auth', authenticated: true })
+    await vi.advanceTimersByTimeAsync(100)
+
+    const decodeSent = () =>
+      sockets[0]!.sent.map(raw =>
+        Presentation.decode<{ id: string; method: string; params: { channel: string } }>(raw),
+      )
+
+    const sent1 = decodeSent()
+    expect(sent1).toHaveLength(1)
+    expect(sent1[0]!.method).toBe('rpc:on')
+
+    sockets[0]!.receive({ t: 'rpc:res', id: sent1[0]!.id, result: { changed: true } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const sent2 = decodeSent()
+    expect(sent2).toHaveLength(2)
+    sockets[0]!.receive({ t: 'rpc:res', id: sent2[1]!.id, result: { changed: true } })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const sent3 = decodeSent()
+    expect(sent3).toHaveLength(3)
+    sockets[0]!.receive({ t: 'rpc:res', id: sent3[2]!.id, result: { changed: true } })
+
+    await expect(Promise.all([p1, p2, p3])).resolves.toEqual([
+      { changed: true },
+      { changed: true },
+      { changed: true },
+    ])
+    expect(sent3.map(item => item.params.channel).sort()).toEqual(['one', 'three', 'two'])
+    expect(ready.sort()).toEqual(['one', 'three', 'two'])
+  })
 })

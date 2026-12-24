@@ -482,12 +482,12 @@ Executed locally in `/Users/leonardo/Repositories/typeferry`:
   - `npm ci --no-audit --no-fund`: installed 426 packages under Node `24.19.0` / npm `11.17.0`.
   - `eslint src/`: passed with zero errors and zero warnings.
   - `tsc --noEmit`: passed with zero errors.
-  - `test:unit`: `234` test files, `2561` tests passed.
+  - `test:unit`: `234` test files, `2562` tests passed.
   - `test:integration` (Docker MongoDB + Redis): `21` test files, `140` tests passed.
   - `test:browser` (Playwright): `12` test files, `41` tests passed.
   - `build`: succeeded (`dist/` emitted).
   - `verify:consumer`: packed consumer format, lint, typecheck, build, unit tests, and runtime smoke passed.
-  - `scripts/verify-release-package.mjs`: `Verified typeferry@0.44.0: 949 allowed package files (761980 bytes packed).`
+  - `scripts/verify-release-package.mjs`: `Verified typeferry@0.44.0: 949 allowed package files (762123 bytes packed).`
 - `typeferry-ts` `npm audit --audit-level=low`: `found 0 vulnerabilities`.
 - `template/` `npm audit --audit-level=low`:
   - Via `just audit-npm-dependencies`: failed with `EBADDEVENGINES` because root `.mise.toml` pins `npm = "11.17.0"`, overriding `template/.mise.toml` Node `26.15.1`'s bundled `npm 11.21.3`.
@@ -498,5 +498,7 @@ Implementation note (no deviation from spec):
 - `ClientRpcError` exposes `readonly type = 'error' as const` alongside `code`,
   `status`, and `errors: readonly unknown[]` to stay backwards-compatible with
   existing `type: 'error'` callers and `SchemaValidationError` arrays.
-- Pushing `main` and creating/pushing the annotated `v0.44.0` tag are held for
-  explicit release approval.
+- `ClientChannel.commitPending` defers `rpc:on` commits when
+  `client.initialized === false` and passes `ignoreInit: true` on committed
+  calls so slow WebSocket authentication cannot deadlock
+  `ws.maxConcurrentSubscriptions: 1` or emit duplicate `rpc:on` frames.
