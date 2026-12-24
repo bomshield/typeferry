@@ -39,7 +39,11 @@ export async function runCli(arguments_: readonly string[]): Promise<void> {
   const config = await loadApplicationConfig(root)
 
   if (parsed.command === 'build') {
-    await runBuild(config, parsed.target)
+    await runBuild(
+      config,
+      parsed.target,
+      parsed.outDir === undefined ? undefined : { outDir: parsed.outDir },
+    )
     return
   }
 

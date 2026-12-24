@@ -83,51 +83,89 @@ export class ClientChannel extends EventEmitter2 {
     const controller = new AbortController()
     this.activeCommitControllers.add(controller)
 
-    const timeoutTimer = setTimeout(() => {
-      controller.abort(new Error(`Timed out waiting for "${eventName}"`))
-    }, SUBSCRIPTION_COMMIT_TIMEOUT_MS)
-
-    const aborted = new Promise<never>((_resolve, reject) => {
-      const onAbort = (): void => reject(controller.signal.reason)
-      if (controller.signal.aborted) onAbort()
-      else controller.signal.addEventListener('abort', onAbort, { once: true })
-    })
-    aborted.catch(() => undefined)
-
     let result: Record<string, boolean> = {}
-    try {
-      const callPromise = client.call<unknown, Record<string, boolean>>(
-        method,
-        { events: allEvents, channel },
-        {
-          httpFallback: false,
-          timeout: SUBSCRIPTION_COMMIT_TIMEOUT_MS,
-          signal: controller.signal,
-        },
-      )
-      callPromise.catch(() => undefined)
-      result = (await Promise.race([callPromise, aborted])) ?? {}
-    } catch (error) {
-      result = {}
-      const closed =
-        error === CHANNEL_CLOSED_REASON ||
-        controller.signal.reason === CHANNEL_CLOSED_REASON
-      if (!closed && controller.signal.aborted) {
-        client.logger.subscription(
-          LogLevel.ERROR,
-          isSubscribe
-            ? 'Failed to commit subscriptions'
-            : 'Failed to commit unsubscriptions',
-          { channel: this.name, events: Array.from(this.events) },
-          error instanceof Error ? error : new Error(String(error)),
+    let caughtError: unknown
+    let closed = false
+
+    const executeCommit = async (): Promise<void> => {
+      if (controller.signal.aborted) {
+        closed = controller.signal.reason === CHANNEL_CLOSED_REASON
+        return
+      }
+
+      const timeoutTimer = setTimeout(() => {
+        controller.abort(new Error(`Timed out waiting for "${eventName}"`))
+      }, SUBSCRIPTION_COMMIT_TIMEOUT_MS)
+
+      const aborted = new Promise<never>((_resolve, reject) => {
+        const onAbort = (): void => reject(controller.signal.reason)
+        if (controller.signal.aborted) onAbort()
+        else controller.signal.addEventListener('abort', onAbort, { once: true })
+      })
+      aborted.catch(() => undefined)
+
+      try {
+        const callPromise = client.call<unknown, Record<string, boolean>>(
+          method,
+          { events: allEvents, channel },
+          {
+            http: false,
+            httpFallback: false,
+            timeout: SUBSCRIPTION_COMMIT_TIMEOUT_MS,
+            signal: controller.signal,
+          },
         )
+        callPromise.catch(() => undefined)
+        result = (await Promise.race([callPromise, aborted])) ?? {}
+      } catch (error) {
+        caughtError = error
+        result = {}
+        closed =
+          error === CHANNEL_CLOSED_REASON ||
+          controller.signal.reason === CHANNEL_CLOSED_REASON
+        if (!closed && controller.signal.aborted) {
+          client.logger.subscription(
+            LogLevel.ERROR,
+            isSubscribe
+              ? 'Failed to commit subscriptions'
+              : 'Failed to commit unsubscriptions',
+            { channel: this.name, events: Array.from(this.events) },
+            error instanceof Error ? error : new Error(String(error)),
+          )
+        }
+      } finally {
+        clearTimeout(timeoutTimer)
+      }
+    }
+
+    try {
+      if (isSubscribe && typeof client.scheduleSubscriptionCommit === 'function') {
+        await client.scheduleSubscriptionCommit(executeCommit)
+      } else {
+        await executeCommit()
       }
     } finally {
-      clearTimeout(timeoutTimer)
       this.activeCommitControllers.delete(controller)
     }
 
     this.emit(eventName, result)
+    if (isSubscribe && !closed) {
+      const allAcknowledged = allEvents.every(event => result[event] === true)
+      if (caughtError === undefined && allAcknowledged) {
+        this.emit(TypeFerryEvents.SUBSCRIPTION_READY, {
+          channel,
+          events: allEvents,
+          result,
+        })
+      } else {
+        this.emit(TypeFerryEvents.SUBSCRIPTION_REJECTED, {
+          channel,
+          events: allEvents,
+          result,
+          ...(caughtError !== undefined ? { error: caughtError } : {}),
+        })
+      }
+    }
     for (const resolve of resolvers) resolve(result)
   }
 
@@ -153,6 +191,8 @@ export class ClientChannel extends EventEmitter2 {
     if (this.subscribeDebounceTimeout) {
       clearTimeout(this.subscribeDebounceTimeout)
     }
+
+    this.client?.ensureConnected?.()
 
     const promise = new Promise<Record<string, boolean>>(resolve => {
       this.pendingSubscribeResolvers.push(resolve)
@@ -192,6 +232,8 @@ export class ClientChannel extends EventEmitter2 {
       this.commitPendingUnsubscriptions.bind(this),
       SUBSCRIPTION_DEBOUNCE_MS,
     )
+
+    this.client?.handleIdleSocketCheck?.()
 
     return promise
   }

@@ -18,6 +18,10 @@ const HEARTBEAT_THRESHOLD_MS = 60_000
 /** The existing server heartbeat sends traffic every 25 seconds. */
 const RECOVERY_TIMEOUT_MS = 30_000
 
+const DEFAULT_PROBE_INTERVAL_MS = 5_000
+const DEFAULT_PROBE_JUMP_THRESHOLD_MS = 15_000
+const DEFAULT_PROBE_TIMEOUT_MS = 10_000
+
 /**
  * Only delivered server envelopes satisfy the grace. This is activity evidence,
  * not a new round-trip protocol or a replacement for ordinary RPC timeouts.
@@ -27,6 +31,7 @@ function isServerTraffic(value: unknown): boolean {
 
   switch (value.t) {
     case MessageType.PING:
+    case MessageType.PONG:
       return true
     case MessageType.AUTH:
       return 'authenticated' in value && typeof value.authenticated === 'boolean'
@@ -106,9 +111,14 @@ export class VisibilityManager {
   onBeforeReconnect: (() => Promise<void>) | null = null
 
   private visibilityHandler: (() => void) | null = null
+  private onlineHandler: (() => void) | null = null
+  private pageshowHandler: (() => void) | null = null
   private hiddenAt: number | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private lastHeartbeat: number = Date.now()
+  private livenessTimer: ReturnType<typeof setTimeout> | null = null
+  private probeIntervalTimer: ReturnType<typeof setInterval> | null = null
+  private lastProbeTickAt: number = Date.now()
 
   /**
    * Guards against duplicate reconnects when both the heartbeat and
@@ -128,6 +138,7 @@ export class VisibilityManager {
   ) {
     this.initializedSocket = client.initialized ? client.clientSocket.socket : undefined
     this.client.on(ClientEvents.INITIALIZED, this.rememberInitialization)
+    this.client.clientSocket.onServerActivity = () => this.clearLivenessTimer()
     this.setup()
   }
 
@@ -148,6 +159,9 @@ export class VisibilityManager {
   destroy(): void {
     this.destroyed = true
     this.client.off(ClientEvents.INITIALIZED, this.rememberInitialization)
+    if (this.client.clientSocket) {
+      this.client.clientSocket.onServerActivity = null
+    }
     this.recovery?.abort()
     this.recovery = null
     this.missedHeartbeat = false
@@ -155,8 +169,84 @@ export class VisibilityManager {
     if (typeof document !== 'undefined' && this.visibilityHandler) {
       document.removeEventListener('visibilitychange', this.visibilityHandler)
     }
+    if (typeof window !== 'undefined') {
+      if (this.onlineHandler) window.removeEventListener('online', this.onlineHandler)
+      if (this.pageshowHandler) window.removeEventListener('pageshow', this.pageshowHandler)
+    }
     this.visibilityHandler = null
+    this.onlineHandler = null
+    this.pageshowHandler = null
+    this.clearLivenessTimer()
+    this.stopProbeInterval()
     this.stopHeartbeat()
+  }
+
+  /**
+   * Sends an active `{ t: 'ping' }` liveness probe when `ws.livenessProbe` is
+   * enabled (or when `force` is true) and restarts the socket if no server
+   * activity arrives before `timeoutMs`.
+   */
+  probeConnection(force = false): void {
+    if (this.destroyed) return
+    const probe = this.client.options?.ws?.livenessProbe
+    const intervalMs = probe?.intervalMs ?? DEFAULT_PROBE_INTERVAL_MS
+    const timeoutMs = probe?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
+    const socket = this.client.clientSocket
+
+    if (
+      this.client.options?.ws?.autoConnect === false &&
+      !this.client.hasActiveSubscriptions()
+    ) {
+      return
+    }
+
+    if (socket.stopped) return
+
+    if (!socket.ready) {
+      if (socket.socket?.readyState === WebSocketState.CLOSING || socket.socket?.readyState === WebSocketState.CLOSED) {
+        socket.restartSocket()
+      }
+      return
+    }
+
+    if (
+      !force &&
+      socket.lastServerActivityAt > 0 &&
+      Date.now() - socket.lastServerActivityAt < intervalMs
+    ) {
+      return
+    }
+
+    if (this.livenessTimer !== null) return
+
+    const activeSocket = socket.socket
+    const seqAtProbe = socket.serverActivitySeq
+    this.livenessTimer = setTimeout(() => {
+      this.livenessTimer = null
+      if (
+        !this.destroyed &&
+        !socket.stopped &&
+        socket.socket === activeSocket &&
+        socket.serverActivitySeq === seqAtProbe
+      ) {
+        socket.restartSocket()
+      }
+    }, timeoutMs)
+    socket.sendPing()
+  }
+
+  private clearLivenessTimer(): void {
+    if (this.livenessTimer !== null) {
+      clearTimeout(this.livenessTimer)
+      this.livenessTimer = null
+    }
+  }
+
+  private stopProbeInterval(): void {
+    if (this.probeIntervalTimer !== null) {
+      clearInterval(this.probeIntervalTimer)
+      this.probeIntervalTimer = null
+    }
   }
 
   private finishRecovery(
@@ -249,16 +339,44 @@ export class VisibilityManager {
   private setup(): void {
     if (typeof window === 'undefined') return
 
+    const probe = this.client.options?.ws?.livenessProbe
+
     this.visibilityHandler = () => {
       if (document.visibilityState === 'hidden') {
         this.hiddenAt = Date.now()
         this.handlePageHide()
       } else if (document.visibilityState === 'visible') {
-        this.handlePageVisible()
+        if (probe) {
+          this.probeConnection(false)
+        } else {
+          this.handlePageVisible()
+        }
       }
     }
 
     document.addEventListener('visibilitychange', this.visibilityHandler)
+
+    if (probe) {
+      const intervalMs = probe.intervalMs ?? DEFAULT_PROBE_INTERVAL_MS
+      const jumpThresholdMs =
+        probe.jumpThresholdMs ?? DEFAULT_PROBE_JUMP_THRESHOLD_MS
+
+      this.onlineHandler = () => this.probeConnection(true)
+      this.pageshowHandler = () => this.probeConnection(false)
+      window.addEventListener('online', this.onlineHandler)
+      window.addEventListener('pageshow', this.pageshowHandler)
+
+      this.lastProbeTickAt = Date.now()
+      this.probeIntervalTimer = setInterval(() => {
+        const now = Date.now()
+        const elapsed = now - this.lastProbeTickAt
+        this.lastProbeTickAt = now
+        if (elapsed >= jumpThresholdMs) {
+          this.probeConnection(true)
+        }
+      }, intervalMs)
+    }
+
     this.startHeartbeat()
   }
 
@@ -270,6 +388,12 @@ export class VisibilityManager {
       this.lastHeartbeat = now
 
       if (gap > HEARTBEAT_THRESHOLD_MS) {
+        if (
+          this.client.options?.ws?.autoConnect === false &&
+          !this.client.hasActiveSubscriptions()
+        ) {
+          return
+        }
         if (document.visibilityState === 'hidden') {
           this.missedHeartbeat = true
         } else {
@@ -422,6 +546,13 @@ export class VisibilityManager {
    * through `handleSleepDetected` for deduplication with the heartbeat.
    */
   private handlePageVisible(): void {
+    if (
+      this.client.options?.ws?.autoConnect === false &&
+      !this.client.hasActiveSubscriptions()
+    ) {
+      return
+    }
+
     const hiddenDuration = this.hiddenAt ? Date.now() - this.hiddenAt : 0
     this.hiddenAt = null
 

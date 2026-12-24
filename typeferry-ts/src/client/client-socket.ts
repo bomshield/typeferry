@@ -7,6 +7,7 @@ import {
   isAuthMessage,
   isEventMessage,
   isPingMessage,
+  isPongMessage,
   isRpcResponse,
 } from '../utils'
 import EventEmitter2 from '../utils/event-emitter'
@@ -26,6 +27,7 @@ const BASE_RECONNECT_DELAY = 500
 const MAX_RECONNECT_DELAY = 10000
 const JITTER_FACTOR = 0.5
 const RESERVED_HANDSHAKE_QUERY_KEYS = new Set(['token', 'uuid', 'meta'])
+const textEncoder = new TextEncoder()
 
 /**
  * Native WebSocket transport for the TypeFerry client.
@@ -54,10 +56,17 @@ export class ClientSocket extends EventEmitter2 {
   private pending = new Map<string, PendingRequest>()
   private reconnectAttempt = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  private handshakeTimer: ReturnType<typeof setTimeout> | undefined
   /** Prevents infinite loop between scheduleReconnect and VisibilityManager. */
   private exhaustedReconnect = false
   private connectGeneration = 0
   private handshakeQueryResolver: WebSocketOptions['resolveHandshakeQuery']
+  /** Timestamp of the most recent valid inbound server message. */
+  lastServerActivityAt = 0
+  /** Monotonic counter incremented on every valid inbound server message. */
+  serverActivitySeq = 0
+  /** Optional listener invoked on every valid inbound server frame. */
+  onServerActivity: (() => void) | null = null
 
   get ready(): boolean {
     return this.socket?.readyState === WebSocket.OPEN
@@ -183,8 +192,11 @@ export class ClientSocket extends EventEmitter2 {
 
     const url = `${this.uri}${this.options.path}?${params.toString()}`
 
-    const ws = new WebSocket(url)
+    const createSocket =
+      this.options.socketFactory ?? ((targetUrl: string) => new WebSocket(targetUrl))
+    const ws = createSocket(url)
     this.socket = ws
+    this.startHandshakeTimer(ws)
 
     /**
      * Event handlers are bound per-socket to prevent stale close events
@@ -200,8 +212,8 @@ export class ClientSocket extends EventEmitter2 {
       if (this.socket === ws) this.handleMessage(ev.data as string)
     }
 
-    ws.onclose = () => {
-      if (this.socket === ws) this.handleClose()
+    ws.onclose = (ev: CloseEvent) => {
+      if (this.socket === ws) this.handleClose(ev)
     }
 
     ws.onerror = () => {
@@ -216,6 +228,7 @@ export class ClientSocket extends EventEmitter2 {
     this.stopped = true
     this.connecting = false
     this.clearReconnectTimer()
+    this.clearHandshakeTimer()
 
     this.clearAllPending()
 
@@ -265,6 +278,7 @@ export class ClientSocket extends EventEmitter2 {
     this.stopped = true
     this.connecting = false
     this.clearReconnectTimer()
+    this.clearHandshakeTimer()
     this.rejectAllPending('Connection lost')
 
     const socketToClose = this.socket
@@ -347,22 +361,74 @@ export class ClientSocket extends EventEmitter2 {
     })
   }
 
+  /** Sends an application-level ping frame for active liveness probing. */
+  public sendPing(): void {
+    if (!this.ready) return
+    this.socket?.send(Presentation.encode({ t: MessageType.PING }))
+  }
+
+  /** Retires the active socket and immediately schedules a replacement. */
+  public restartSocket(): void {
+    this.client.initialized = false
+    this.client.initializing = false
+    this.clearHandshakeTimer()
+    this.rejectAllPending('Connection lost')
+
+    const socketToClose = this.socket
+    if (socketToClose) {
+      socketToClose.onopen = null
+      socketToClose.onmessage = null
+      socketToClose.onclose = null
+      socketToClose.onerror = null
+      this.socket = undefined
+      socketToClose.close()
+    }
+
+    this.client.emit(ClientEvents.WEBSOCKET_CLOSED)
+    if (!this.stopped) {
+      this.scheduleReconnect()
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Message handling
   // ---------------------------------------------------------------------------
 
+  private recordServerActivity(): void {
+    this.serverActivitySeq += 1
+    this.lastServerActivityAt = Date.now()
+    this.onServerActivity?.()
+  }
+
   private handleMessage(raw: string): void {
+    const maxEventBytes = this.options.maxEventBytes
+    if (
+      maxEventBytes !== undefined &&
+      (typeof raw !== 'string' ||
+        raw.length > maxEventBytes ||
+        textEncoder.encode(raw).byteLength > maxEventBytes)
+    ) {
+      this.restartSocket()
+      return
+    }
+
     try {
       const msg = Presentation.decode<{ t: string }>(raw)
 
       if (isRpcResponse(msg)) {
+        this.recordServerActivity()
         this.handleRpcResponse(msg)
       } else if (isEventMessage(msg)) {
+        this.recordServerActivity()
         this.handleTypedEvent(raw)
       } else if (isAuthMessage(msg)) {
+        this.recordServerActivity()
         this.handleTypedAuth(msg)
       } else if (isPingMessage(msg)) {
+        this.recordServerActivity()
         this.socket?.send(Presentation.encode({ t: MessageType.PONG }))
+      } else if (isPongMessage(msg)) {
+        this.recordServerActivity()
       }
     } catch {
       // Malformed message — ignore
@@ -400,7 +466,14 @@ export class ClientSocket extends EventEmitter2 {
 
   /** Handles authentication result from the server. */
   private handleTypedAuth(msg: { authenticated: boolean }): void {
+    this.clearHandshakeTimer()
     this.client.authenticated = msg.authenticated
+    if (!msg.authenticated) {
+      this.client.emit(ClientEvents.UNAUTHORIZED, {
+        source: 'websocket-auth',
+      })
+      if (this.stopped) return
+    }
     this.client.initialize()
   }
 
@@ -415,9 +488,28 @@ export class ClientSocket extends EventEmitter2 {
     this.exhaustedReconnect = false
   }
 
-  private handleClose(): void {
+  private handleClose(event?: CloseEvent): void {
+    this.clearHandshakeTimer()
     this.client.initialized = false
     this.client.initializing = false
+
+    const closeCode = event?.code
+    if (
+      closeCode !== undefined &&
+      this.options.authCloseCodes?.includes(closeCode)
+    ) {
+      this.stopped = true
+      this.connecting = false
+      this.clearReconnectTimer()
+      this.rejectAllPending('Authentication required')
+      this.socket = undefined
+      this.client.emit(ClientEvents.WEBSOCKET_CLOSED)
+      this.client.emit(ClientEvents.UNAUTHORIZED, {
+        code: closeCode,
+        source: 'websocket',
+      })
+      return
+    }
 
     this.rejectAllPending('Connection lost')
     this.client.emit(ClientEvents.WEBSOCKET_CLOSED)
@@ -458,8 +550,10 @@ export class ClientSocket extends EventEmitter2 {
     if (this.stopped) return
 
     this.reconnectAttempt++
+    const maxAttempts =
+      this.options.maxReconnectAttempts ?? MAX_RECONNECT_ATTEMPTS
 
-    if (this.reconnectAttempt > MAX_RECONNECT_ATTEMPTS) {
+    if (this.reconnectAttempt > maxAttempts) {
       if (!this.exhaustedReconnect) {
         this.exhaustedReconnect = true
         this.client.visibilityManager?.reconnect()
@@ -467,12 +561,16 @@ export class ClientSocket extends EventEmitter2 {
       return
     }
 
-    const base = Math.min(
-      BASE_RECONNECT_DELAY * Math.pow(2, this.reconnectAttempt - 1),
-      MAX_RECONNECT_DELAY,
-    )
-    const jitter = base * JITTER_FACTOR * Math.random()
-    const delay = base + jitter
+    const delay =
+      this.options.reconnectDelayMs !== undefined
+        ? Math.max(0, this.options.reconnectDelayMs)
+        : (() => {
+            const base = Math.min(
+              BASE_RECONNECT_DELAY * Math.pow(2, this.reconnectAttempt - 1),
+              MAX_RECONNECT_DELAY,
+            )
+            return base + base * JITTER_FACTOR * Math.random()
+          })()
 
     const scheduledGeneration = ++this.connectGeneration
     this.connecting = true
@@ -482,6 +580,26 @@ export class ClientSocket extends EventEmitter2 {
       this.socket = undefined
       this.createSocket(scheduledGeneration)
     }, delay)
+  }
+
+  private startHandshakeTimer(ws: WebSocket): void {
+    this.clearHandshakeTimer()
+    const timeoutMs = this.options.handshakeTimeoutMs
+    if (timeoutMs === undefined || timeoutMs <= 0) return
+
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = undefined
+      if (this.socket === ws && !this.stopped) {
+        this.restartSocket()
+      }
+    }, timeoutMs)
+  }
+
+  private clearHandshakeTimer(): void {
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer)
+      this.handshakeTimer = undefined
+    }
   }
 
   clearReconnectTimer(): void {

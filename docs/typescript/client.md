@@ -101,6 +101,34 @@ the client context changes while its refresh response is outstanding.
 
 Create one client per browser application unless isolation is intentional. Observe its connection state, handle rejected promises, and close application-owned clients during teardown. In-flight RPC calls rejected because the socket closes or is retired throw `ConnectionLostError`; check `isTransportError(error)` from `typeferry/client` or `typeferry/utils` to distinguish transport disconnections from application errors. For React UI state, prefer the [React hooks](react.md), which reuse this client rather than replacing it. Other UI frameworks can integrate directly with the framework-agnostic client lifecycle.
 
+## Configurable transport and cookie-only sessions
+
+`Client` supports stateless cookie-only sessions, bounded payloads, custom RPC
+endpoints, serialized subscriptions, and active wake probing through
+`ClientOptions`:
+
+- `persistContext: false` disables `localStorage` reads and writes.
+- `defaultCallOptions` merges beneath per-call `CallOptions`; when
+  `defaultCallOptions.http` is `true` and `ws.autoConnect` is `false`, HTTP
+  calls skip waiting on WebSocket initialization automatically.
+- `http`: configures `path` (default `'/__h'`), `credentials` (default
+  `'include'`), `maxRequestBytes`, `maxResponseBytes` (streaming reader cap),
+  and `verifyResponseCorrelation` (default `true`).
+- Decoded `{ type: 'error', ... }` envelopes on HTTP `200` and non-`200` reject
+  with `ClientRpcError` (preserving `type: 'error'`, `code`, `status`, and
+  `errors`); timeouts reject with `ClientTimeoutError` (`code: 'timeout'`).
+- `ClientEvents.UNAUTHORIZED` fires on HTTP `401`, `{ t: 'auth', authenticated: false }`,
+  and WebSocket close codes listed in `ws.authCloseCodes` (which also stop
+  reconnection).
+- `ws`: supports `autoConnect`, `disconnectWhenIdle`, `socketFactory`,
+  `maxEventBytes`, `handshakeTimeoutMs`, `authCloseCodes`,
+  `maxReconnectAttempts` (allows `Infinity`), `reconnectDelayMs`,
+  `maxConcurrentSubscriptions` (set `1` to serialize `rpc:on` behind
+  acknowledgements), and `livenessProbe` (active `{ t: 'ping' }` probing with
+  `{ t: 'pong' }` activity clearing and `client.probeConnection(force)`).
+- `ClientChannel` emits `TypeFerryEvents.SUBSCRIPTION_READY` when every
+  requested event acknowledges `true` and `SUBSCRIPTION_REJECTED` otherwise.
+
 ## Local-first sync and optimistic mutations
 
 Import `typeferry/sync` for browser-safe local-first read caching and optimistic mutations:

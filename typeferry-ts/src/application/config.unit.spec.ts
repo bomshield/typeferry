@@ -885,10 +885,51 @@ describe("application configuration", () => {
     { development: { allowedHosts: ["*"] } },
     { development: { allowedHosts: ["0.0.0.0"] } },
     { development: { allowedHosts: ["bad host"] } },
+    { server: { mode: "python" } },
+    { server: { mode: "external" }, build: { server: { external: ["sharp"] } } },
+    { build: { pwa: { revision: "timestamp" } } },
+    { development: { proxyRoutes: [{ pathPrefix: "/api", ws: "yes" }] } },
   ])("rejects invalid hooks configuration: %j", (invalidConfig) => {
     expect(() =>
       resolveApplicationConfig("/workspace/application", invalidConfig),
     ).toThrow();
+  });
+
+  it("resolves external server mode, ws proxy routes, and PWA assetPatterns/revision", () => {
+    const defaults = resolveApplicationConfig("/workspace/application");
+    expect(defaults.server).toEqual({ mode: "node" });
+    expect(defaults.development.proxyRoutes.every((route) => route.ws === false)).toBe(true);
+
+    const configured = resolveApplicationConfig(
+      "/workspace/application",
+      defineConfig({
+        server: { mode: "external" },
+        development: {
+          proxyRoutes: [
+            { pathPrefix: "/api", ws: true, preserveHostHeader: true },
+            { pathPrefix: "/assets" },
+          ],
+        },
+        build: {
+          pwa: {
+            enabled: true,
+            revision: "content",
+            warmUrls: {
+              assetPatterns: [/^assets\/app-[a-z0-9]+\.js$/u],
+            },
+          },
+        },
+      }),
+    );
+
+    expect(configured.server).toEqual({ mode: "external" });
+    expect(configured.development.proxyRoutes.find((r) => r.pathPrefix === "/api")).toMatchObject({
+      ws: true,
+      preserveHostHeader: true,
+    });
+    expect(configured.development.proxyRoutes.find((r) => r.pathPrefix === "/assets")?.ws).toBe(false);
+    expect(configured.build.pwa?.revision).toBe("content");
+    expect(configured.build.pwa?.warmUrls.assetPatterns).toHaveLength(1);
   });
 });
 

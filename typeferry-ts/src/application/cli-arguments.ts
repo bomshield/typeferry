@@ -50,7 +50,7 @@ export type NativeCliArguments =
 
 export type CliArguments =
   | { readonly command: 'help' }
-  | { readonly command: 'build'; readonly target?: 'ios' }
+  | { readonly command: 'build'; readonly target?: 'ios'; readonly outDir?: string }
   | { readonly command: 'clean'; readonly cacheOnly: boolean }
   | {
       readonly command: 'typecheck'
@@ -154,7 +154,7 @@ const DEFAULT_CLEAN_RELEASES_KEEP = 5
 const POSITIVE_INTEGER_PATTERN = /^[1-9][0-9]*$/u
 
 export const CLI_USAGE =
-  'Usage: typeferry <help|--help|-h|develop [-- server-args...]|build [--target ios]|clean [--cache]|typecheck [--group name]... [--concurrency N] [--files path...]... [--changed [--base ref]] [--staged] [--engine tsc|tsgo] [--no-cache|--incremental] [--fail-fast] [-- tsc-args...]|audit [--skip-node] [--skip-packages] [--max-attempts N]|package-runtime [--source dir] --output dir [--roots-file json] [--root pkg]|smoke client [--dir dir] [--settle-ms ms] [--fatal-heading text]|migrate create <name> [--dir dir] [--import-path spec] [--symbol name]|native <add|sync|open|devices|doctor|run|logs|screenshot|verify-bridge|prepare-release|release|upload|clean-releases> ios [options] [-- xcodebuild-args...]|lint [--fix] [--cache] [-- eslint-args...]|format [--check] [-- prettier-args...]|hooks <install [--force]|uninstall|run <pre-commit|post-commit|pre-push>> [-- hook-args...]|pre-commit [--no-format] [--no-lint] [--no-typecheck]|test [unit|integration|browser] [--watch] [-- vitest-args...]>'
+  'Usage: typeferry <help|--help|-h|develop [-- server-args...]|build [--target ios] [--out-dir dir]|clean [--cache]|typecheck [--group name]... [--concurrency N] [--files path...]... [--changed [--base ref]] [--staged] [--engine tsc|tsgo] [--no-cache|--incremental] [--fail-fast] [-- tsc-args...]|audit [--skip-node] [--skip-packages] [--max-attempts N]|package-runtime [--source dir] --output dir [--roots-file json] [--root pkg]|smoke client [--dir dir] [--settle-ms ms] [--fatal-heading text]|migrate create <name> [--dir dir] [--import-path spec] [--symbol name]|native <add|sync|open|devices|doctor|run|logs|screenshot|verify-bridge|prepare-release|release|upload|clean-releases> ios [options] [-- xcodebuild-args...]|lint [--fix] [--cache] [-- eslint-args...]|format [--check] [-- prettier-args...]|hooks <install [--force]|uninstall|run <pre-commit|post-commit|pre-push>> [-- hook-args...]|pre-commit [--no-format] [--no-lint] [--no-typecheck]|test [unit|integration|browser] [--watch] [-- vitest-args...]>'
 
 export function parseCliArguments(arguments_: readonly string[]): CliArguments {
   const [command, ...rest] = arguments_
@@ -173,11 +173,7 @@ export function parseCliArguments(arguments_: readonly string[]): CliArguments {
   if (command === 'package-runtime') return parsePackageRuntimeArguments(rest)
   if (command === 'smoke') return parseSmokeArguments(rest)
   if (command === 'migrate') return parseMigrateArguments(rest)
-  if (command === 'build') {
-    if (rest.length === 2 && rest[0] === '--target' && rest[1] === 'ios') return { command, target: 'ios' }
-    if (rest.length > 0) throw new Error(`Unexpected build arguments. ${CLI_USAGE}`)
-    return { command }
-  }
+  if (command === 'build') return parseBuildArguments(rest)
 
   if (command === 'develop') {
     if (rest.length === 0) return { command, serverArguments: [] }
@@ -194,6 +190,59 @@ export function parseCliArguments(arguments_: readonly string[]): CliArguments {
   if (command === 'test') return parseTestArguments(rest)
 
   throw new Error(`Unknown command: ${command ?? '(missing)'}. ${CLI_USAGE}`)
+}
+
+function parseBuildArguments(arguments_: readonly string[]): CliArguments {
+  let target: 'ios' | undefined
+  let outDir: string | undefined
+
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const token = arguments_[index]
+    if (token === undefined) continue
+
+    if (token === '--target') {
+      if (target !== undefined) {
+        throw new Error(`Duplicate build option: --target. ${CLI_USAGE}`)
+      }
+      const value = arguments_[index + 1]
+      if (value !== 'ios') {
+        throw new Error(`Expected "ios" for --target. ${CLI_USAGE}`)
+      }
+      target = value
+      index += 1
+      continue
+    }
+
+    if (token === '--out-dir' || token.startsWith('--out-dir=')) {
+      if (outDir !== undefined) {
+        throw new Error(`Duplicate build option: --out-dir. ${CLI_USAGE}`)
+      }
+      const rawValue = token.startsWith('--out-dir=')
+        ? token.slice('--out-dir='.length)
+        : arguments_[index + 1]
+      if (!token.startsWith('--out-dir=')) {
+        index += 1
+      }
+      const trimmed = rawValue?.trim()
+      if (!trimmed || trimmed.includes('\0')) {
+        throw new Error(`Expected a non-empty path for --out-dir. ${CLI_USAGE}`)
+      }
+      outDir = trimmed
+      continue
+    }
+
+    throw new Error(`Unexpected build arguments. ${CLI_USAGE}`)
+  }
+
+  if (target === 'ios' && outDir !== undefined) {
+    throw new Error(`Cannot combine --target ios with --out-dir. ${CLI_USAGE}`)
+  }
+
+  return {
+    command: 'build',
+    ...(target === undefined ? {} : { target }),
+    ...(outDir === undefined ? {} : { outDir }),
+  }
 }
 
 function parseCleanArguments(arguments_: readonly string[]): CliArguments {

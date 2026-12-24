@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24
+
+- chore(release): prepare TypeScript 0.44.0 GitHub Release
+- feat(application): add external-backend mode (`server: { mode: 'external' }`), opt-in WebSocket proxy routes (`development.proxyRoutes[].ws`), `typeferry build --out-dir <path>` (with absolute staging path resolution), `build.pwa.warmUrls.assetPatterns`, and `build.pwa.revision: 'git' | 'content'`.
+- feat(client): add configurable `http` options (`path`, `credentials`, `maxRequestBytes`, `maxResponseBytes`, `verifyResponseCorrelation`), `ClientRpcError` and `ClientTimeoutError`, `persistContext: false`, `defaultCallOptions`, automatic HTTP init skip under `ws.autoConnect: false`, `ClientEvents.UNAUTHORIZED`, `WebSocketOptions` lifecycle/bounding/reconnect/concurrency/liveness extensions (`autoConnect`, `disconnectWhenIdle`, `socketFactory`, `maxEventBytes`, `handshakeTimeoutMs`, `authCloseCodes`, `maxReconnectAttempts`, `reconnectDelayMs`, `maxConcurrentSubscriptions`, `livenessProbe`), `{ t: 'pong' }` activity tracking, `client.probeConnection`, and `SUBSCRIPTION_READY` / `SUBSCRIPTION_REJECTED` channel events.
+
 ## 2026-12-18
 
 - chore(release): prepare TypeScript 0.43.0 GitHub Release

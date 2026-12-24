@@ -7,7 +7,12 @@ export * from './logger'
 
 export * from './backend-origin'
 
-export { ConnectionLostError, isTransportError } from '../utils'
+export {
+  ClientRpcError,
+  ClientTimeoutError,
+  ConnectionLostError,
+  isTransportError,
+} from '../utils'
 export type { SyncResult } from './sync-types'
 
 export type {

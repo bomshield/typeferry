@@ -1,4 +1,5 @@
 import { getAbortReason, throwIfAborted } from '../utils/abort'
+import { ClientTimeoutError } from '../utils/errors'
 
 /**
  * @internal Shared deadline for a call and any prerequisite transport work.
@@ -18,7 +19,7 @@ export class RequestLifetime {
 
   constructor(timeout: number, signal?: AbortSignal) {
     this.deadline = Date.now() + timeout
-    this.timer = setTimeout(() => this.cancel(new Error('TypeFerry: Request timed out')), Math.max(0, timeout))
+    this.timer = setTimeout(() => this.cancel(new ClientTimeoutError()), Math.max(0, timeout))
     if (signal) this.follow(signal)
   }
 
@@ -43,7 +44,7 @@ export class RequestLifetime {
   }
 
   remaining(): number {
-    if (Date.now() >= this.deadline) this.cancel(new Error('TypeFerry: Request timed out'))
+    if (Date.now() >= this.deadline) this.cancel(new ClientTimeoutError())
     throwIfAborted(this.signal)
     return this.deadline - Date.now()
   }

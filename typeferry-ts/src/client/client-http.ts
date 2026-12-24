@@ -3,6 +3,8 @@ import { getAbortReason, throwIfAborted } from '../utils/abort'
 import {
   CLIENT_ID_HEADER_KEY,
   ClientEvents,
+  ClientRpcError,
+  ClientTimeoutError,
   PayloadType,
   Presentation,
   TOKEN_HEADER_KEY,
@@ -13,6 +15,158 @@ import { resolveBackendOrigins } from './backend-origin'
 
 type Resolve<T> = (value: T | PromiseLike<T>) => void
 type Reject = (reason?: unknown) => void
+
+/**
+ * Optional configuration for the HTTP RPC transport used by `Client`.
+ */
+export interface HttpOptions {
+  /**
+   * Relative HTTP RPC endpoint path. Defaults to `'/__h'`.
+   * Must start with `'/'` and exclude queries, fragments, whitespace,
+   * control characters, and trailing slashes.
+   */
+  readonly path?: string | undefined
+  /**
+   * Fetch credentials mode applied to HTTP RPC calls. Defaults to `'include'`.
+   */
+  readonly credentials?: RequestCredentials | undefined
+  /**
+   * Maximum UTF-8 byte length permitted for an encoded HTTP RPC request body.
+   */
+  readonly maxRequestBytes?: number | undefined
+  /**
+   * Maximum UTF-8 byte length permitted for an HTTP RPC response body.
+   */
+  readonly maxResponseBytes?: number | undefined
+  /**
+   * Verify response correlation `uuid` and result envelope shape.
+   * Defaults to `true`.
+   */
+  readonly verifyResponseCorrelation?: boolean | undefined
+}
+
+const DEFAULT_HTTP_PATH = '/__h'
+const WHITESPACE_PATTERN = /\s/u
+const textEncoder = new TextEncoder()
+
+function hasWhitespaceOrControlChar(value: string): boolean {
+  if (WHITESPACE_PATTERN.test(value)) return true
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function validateHttpPath(rawPath: string): string {
+  if (
+    !rawPath.startsWith('/') ||
+    rawPath.length < 2 ||
+    rawPath.endsWith('/') ||
+    rawPath.includes('?') ||
+    rawPath.includes('#') ||
+    hasWhitespaceOrControlChar(rawPath)
+  ) {
+    throw new RangeError(
+      `Invalid HTTP RPC path "${rawPath}": expected a non-root path starting with "/" without query, fragment, whitespace, control characters, or trailing slash`,
+    )
+  }
+  return rawPath
+}
+
+function validatePositiveSafeInteger(
+  value: number | undefined,
+  label: string,
+): number | undefined {
+  if (value === undefined) return undefined
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`${label} must be a positive safe integer`)
+  }
+  return value
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function tryDecodeErrorEnvelope(
+  raw: string,
+  status?: number,
+): ClientRpcError | null {
+  if (!raw) return null
+  let decoded: unknown
+  try {
+    decoded = Presentation.decode<unknown>(raw)
+  } catch {
+    return null
+  }
+  if (!isPlainRecord(decoded) || decoded.type !== PayloadType.ERROR) {
+    return null
+  }
+
+  const errors = Array.isArray(decoded.errors) ? decoded.errors : undefined
+  const firstEntry = errors?.[0]
+  const code =
+    isPlainRecord(firstEntry) &&
+    (typeof firstEntry.code === 'string' || typeof firstEntry.code === 'number')
+      ? firstEntry.code
+      : typeof decoded.code === 'string' || typeof decoded.code === 'number'
+        ? decoded.code
+        : 'rpc_error'
+  const message =
+    isPlainRecord(firstEntry) && typeof firstEntry.message === 'string'
+      ? firstEntry.message.slice(0, 1000)
+      : typeof decoded.message === 'string'
+        ? decoded.message.slice(0, 1000)
+        : 'RPC request failed'
+
+  return new ClientRpcError(message, code, {
+    ...(status !== undefined ? { status } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  })
+}
+
+async function readBoundedResponseText(
+  response: Response,
+  maxResponseBytes: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) {
+    const text = await response.text()
+    if (textEncoder.encode(text).byteLength > maxResponseBytes) {
+      throw new Error('TypeFerry: Response exceeds maximum byte limit')
+    }
+    return text
+  }
+
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+  let totalBytes = 0
+  const abort = (): void => {
+    void reader.cancel().catch(() => undefined)
+  }
+  signal?.addEventListener('abort', abort, { once: true })
+
+  try {
+    while (true) {
+      throwIfAborted(signal)
+      const { value, done } = await reader.read()
+      if (done) break
+      totalBytes += value.byteLength
+      if (totalBytes > maxResponseBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('TypeFerry: Response exceeds maximum byte limit')
+      }
+      chunks.push(decoder.decode(value, { stream: true }))
+    }
+    chunks.push(decoder.decode())
+    return chunks.join('')
+  } finally {
+    signal?.removeEventListener('abort', abort)
+    reader.releaseLock()
+  }
+}
 
 /**
  * Preserves an unsuccessful HTTP response status across the RPC boundary.
@@ -38,9 +192,29 @@ export class ClientHttp {
   protocol: string
   host: string
   uri: string
+  private readonly credentials: RequestCredentials
+  private readonly maxRequestBytes: number | undefined
+  private readonly maxResponseBytes: number | undefined
+  private readonly verifyResponseCorrelation: boolean
 
-  constructor(client: Client) {
+  constructor(client: Client, options?: HttpOptions) {
     this.client = client
+    const resolvedOptions = options ?? client.options.http
+    const endpointPath =
+      resolvedOptions?.path !== undefined
+        ? validateHttpPath(resolvedOptions.path)
+        : DEFAULT_HTTP_PATH
+    this.credentials = resolvedOptions?.credentials ?? 'include'
+    this.maxRequestBytes = validatePositiveSafeInteger(
+      resolvedOptions?.maxRequestBytes,
+      'http.maxRequestBytes',
+    )
+    this.maxResponseBytes = validatePositiveSafeInteger(
+      resolvedOptions?.maxResponseBytes,
+      'http.maxResponseBytes',
+    )
+    this.verifyResponseCorrelation =
+      resolvedOptions?.verifyResponseCorrelation ?? true
     this.protocol = this.client.options.secure ? `https://` : `http://`
 
     /**
@@ -48,7 +222,7 @@ export class ClientHttp {
      *
      * When `httpPort` is explicitly present in options (even if undefined),
      * use the page's own origin so cookies stay same-origin. In dev this
-         * routes through Vite's proxy which forwards to the TypeFerry server.
+     * routes through Vite's proxy which forwards to the TypeFerry server.
      */
     const hasHttpPort = 'httpPort' in this.client.options
     if (this.client.options.backend) {
@@ -67,7 +241,7 @@ export class ClientHttp {
         : `${this.protocol}${this.client.options.host}`
     }
 
-    this.uri = `${this.host}/__h`
+    this.uri = `${this.host}${endpointPath}`
   }
 
   /** Strip sensitive keys (refresh tokens) from context before sending over the wire. */
@@ -100,13 +274,27 @@ export class ClientHttp {
         }
       }
       timer = setTimeout(() => {
-        controller.abort(new Error('TypeFerry: Request timed out'))
+        controller.abort(new ClientTimeoutError())
       }, Math.max(0, timeoutMs))
       effectiveSignal = controller.signal
     }
 
     try {
       throwIfAborted(effectiveSignal)
+      const body = EJSON.stringify({
+        context: this.stripSensitiveKeys(this.client.context),
+        payload,
+      })
+
+      if (
+        this.maxRequestBytes !== undefined &&
+        textEncoder.encode(body).byteLength > this.maxRequestBytes
+      ) {
+        return reject(
+          new Error('TypeFerry: Request exceeds maximum byte limit'),
+        )
+      }
+
       const httpFetch = this.client.options.httpFetch ?? fetch
       const data = await httpFetch(this.uri, {
         method: 'POST',
@@ -119,22 +307,32 @@ export class ClientHttp {
             ? { [TOKEN_HEADER_KEY]: this.client.context.token }
             : {}),
         },
-        credentials: 'include',
-        body: EJSON.stringify({
-          context: this.stripSensitiveKeys(this.client.context),
-          payload,
-        }),
+        credentials: this.credentials,
+        body,
       })
 
       throwIfAborted(effectiveSignal)
 
+      if (data.status === 401) {
+        this.client.emit(ClientEvents.UNAUTHORIZED, {
+          status: 401,
+          source: 'http',
+        })
+      }
+
       if (data.status !== 200) {
-        const errorText = await data.text()
-        const error = new ClientHttpResponseError(
-          data.status,
-          data.statusText,
-          errorText,
-        )
+        const errorText =
+          this.maxResponseBytes !== undefined
+            ? await readBoundedResponseText(
+                data,
+                this.maxResponseBytes,
+                effectiveSignal,
+              ).catch(() => '')
+            : await data.text()
+        const rpcError = tryDecodeErrorEnvelope(errorText, data.status)
+        const error =
+          rpcError ??
+          new ClientHttpResponseError(data.status, data.statusText, errorText)
 
         this.client.logger.method(
           LogLevel.ERROR,
@@ -157,18 +355,62 @@ export class ClientHttp {
       }
       if (!resolve) return
 
-      const response = await data.text()
+      const response =
+        this.maxResponseBytes !== undefined
+          ? await readBoundedResponseText(
+              data,
+              this.maxResponseBytes,
+              effectiveSignal,
+            )
+          : await data.text()
       throwIfAborted(effectiveSignal)
 
       const decoded = Presentation.decode<
-        Presentation.Payload & { result: TResult }
+        Presentation.Payload & { result?: TResult; uuid?: unknown }
       >(response)
 
       this.client.emit(ClientEvents.INBOUND_MESSAGE, decoded)
 
-      if (decoded.type === PayloadType.ERROR) return reject(decoded)
+      if (
+        this.verifyResponseCorrelation &&
+        isPlainRecord(decoded) &&
+        decoded.uuid !== undefined &&
+        payload.uuid !== undefined &&
+        decoded.uuid !== payload.uuid
+      ) {
+        return reject(
+          new Error('TypeFerry: Response correlation uuid mismatch'),
+        )
+      }
 
-      resolve(decoded.result)
+      if (isPlainRecord(decoded) && decoded.type === PayloadType.ERROR) {
+        const rpcError =
+          tryDecodeErrorEnvelope(response, data.status) ??
+          new ClientRpcError('RPC request failed', 'rpc_error', {
+            status: data.status,
+          })
+        return reject(rpcError)
+      }
+
+      if (this.verifyResponseCorrelation && isPlainRecord(decoded)) {
+        if (
+          decoded.type !== undefined &&
+          decoded.type !== PayloadType.RESULT
+        ) {
+          return reject(
+            new Error(
+              `TypeFerry: Unexpected HTTP RPC response type "${String(decoded.type)}"`,
+            ),
+          )
+        }
+        if (decoded.type === PayloadType.RESULT && !('result' in decoded)) {
+          return reject(
+            new Error('TypeFerry: HTTP RPC result payload is missing result'),
+          )
+        }
+      }
+
+      resolve(decoded.result as TResult)
     } catch (error) {
       this.client.logger.method(
         LogLevel.ERROR,

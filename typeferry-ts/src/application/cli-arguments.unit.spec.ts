@@ -527,6 +527,25 @@ describe('native release CLI arguments', () => {
     expect(() => parseCliArguments(arguments_)).toThrow()
   })
 
+  it('parses build --out-dir flag forms and rejects invalid combinations', () => {
+    expect(parseCliArguments(['build', '--out-dir', 'tmp/out'])).toEqual({
+      command: 'build',
+      outDir: 'tmp/out',
+    })
+    expect(parseCliArguments(['build', '--out-dir=/tmp/stage'])).toEqual({
+      command: 'build',
+      outDir: '/tmp/stage',
+    })
+    expect(() => parseCliArguments(['build', '--out-dir'])).toThrow()
+    expect(() => parseCliArguments(['build', '--out-dir='])).toThrow()
+    expect(() =>
+      parseCliArguments(['build', '--out-dir', 'a', '--out-dir', 'b']),
+    ).toThrow()
+    expect(() =>
+      parseCliArguments(['build', '--target', 'ios', '--out-dir', 'tmp/out']),
+    ).toThrow()
+  })
+
   it('parses migrate create command and optional flags', () => {
     expect(parseCliArguments(['migrate', 'create', 'add indexes'])).toEqual({
       command: 'migrate',

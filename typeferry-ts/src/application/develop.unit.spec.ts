@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { resolveApplicationConfig } from './config'
-import { buildServerArguments, terminateProcessTree } from './develop'
+import { buildServerArguments, runDevelop, terminateProcessTree } from './develop'
 import { createViteConfig } from './vite-config'
 
 function isProcessAlive(pid: number): boolean {
@@ -191,5 +191,15 @@ describe('application develop orchestration', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it('rejects server arguments when server.mode is external', async () => {
+    const config = resolveApplicationConfig('/workspace/app', {
+      server: { mode: 'external' },
+    })
+
+    await expect(runDevelop(config, ['--seed'])).rejects.toThrow(
+      /external/u,
+    )
   })
 })

@@ -30,6 +30,7 @@ export function createViteConfig(
   config: ResolvedApplicationConfig,
   command: "develop" | "build",
   target: ApplicationTarget = "web",
+  outputDir: string = config.paths.output,
 ): InlineConfig {
   const plugins: PluginOption[] = [react(), tailwindcss()];
   if (command === "develop") {
@@ -61,7 +62,7 @@ export function createViteConfig(
     build: {
       outDir: path.relative(
         path.join(config.root, config.paths.client),
-        path.join(config.root, config.paths.output, "client"),
+        path.join(path.resolve(config.root, outputDir), "client"),
       ),
       emptyOutDir: true,
       manifest: true,

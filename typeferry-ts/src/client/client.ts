@@ -21,7 +21,7 @@ import {
 } from '../utils'
 import { callMethodProxy } from './call-method-proxy'
 import { ClientChannel } from './client-channel'
-import { ClientHttp } from './client-http'
+import { ClientHttp, type HttpOptions } from './client-http'
 import {
   type BackendOption,
   type HttpFetch,
@@ -39,6 +39,19 @@ import { stringifyHrefQuery } from './href-query'
 type Timeout = ReturnType<typeof setTimeout>
 
 export type ErrorHandler = (error: unknown) => unknown
+
+/**
+ * Configures active `{ t: 'ping' }` liveness probing after OS sleep/wake or
+ * network recovery signals.
+ */
+export type LivenessProbeOptions = {
+  /** Interval for timer clock-jump detection and idle grace. Defaults to 5s. */
+  readonly intervalMs?: number | undefined
+  /** Elapsed timer gap treated as a system wake event. Defaults to 15s. */
+  readonly jumpThresholdMs?: number | undefined
+  /** Maximum wait for server activity after sending a ping. Defaults to 10s. */
+  readonly timeoutMs?: number | undefined
+}
 
 export type WebSocketOptions = {
   path?: string
@@ -63,6 +76,66 @@ export type WebSocketOptions = {
    * is configured (e.g. single-use ticket flows), and `true` otherwise.
    */
   sendQueryToken?: boolean
+
+  /**
+   * Open the WebSocket automatically in the `Client` constructor.
+   * Defaults to `true`. When `false`, connection defers until `connect()` or
+   * the first channel subscription.
+   */
+  autoConnect?: boolean | undefined
+
+  /**
+   * Close the active WebSocket once every channel has zero subscribed events.
+   * Defaults to `false`.
+   */
+  disconnectWhenIdle?: boolean | undefined
+
+  /**
+   * Optional WebSocket constructor seam for deterministic testing.
+   */
+  socketFactory?: ((url: string) => WebSocket) | undefined
+
+  /**
+   * Maximum UTF-8 byte length permitted for an incoming WebSocket frame before
+   * decoding. Oversized frames restart the socket.
+   */
+  maxEventBytes?: number | undefined
+
+  /**
+   * Maximum time in milliseconds to wait for `{ t: 'auth' }` after opening a
+   * socket before restarting it.
+   */
+  handshakeTimeoutMs?: number | undefined
+
+  /**
+   * Terminal WebSocket close codes (for example `[4401]`) that emit
+   * `ClientEvents.UNAUTHORIZED` and stop automatic reconnection.
+   */
+  authCloseCodes?: readonly number[] | undefined
+
+  /**
+   * Maximum consecutive reconnect attempts before delegating to
+   * `VisibilityManager`. Defaults to `10`; set `Infinity` to keep retrying.
+   */
+  maxReconnectAttempts?: number | undefined
+
+  /**
+   * Optional fixed reconnect delay in milliseconds replacing exponential
+   * backoff with jitter.
+   */
+  reconnectDelayMs?: number | undefined
+
+  /**
+   * Maximum number of simultaneous in-flight `rpc:on` subscription commits
+   * across all channels. Set `1` to serialize behind acknowledgements.
+   */
+  maxConcurrentSubscriptions?: number | undefined
+
+  /**
+   * Optional active `{ t: 'ping' }` probe configuration triggered on wake
+   * events (`online`, `pageshow`, `visibilitychange`) and clock jumps.
+   */
+  livenessProbe?: LivenessProbeOptions | undefined
 }
 
 export type WebSocketRequestParams = {
@@ -135,6 +208,24 @@ export type ClientOptions = {
    * connection — the token must be available at socket creation time.
    */
   initialContext?: Record<string, unknown>
+
+  /**
+   * Optional HTTP RPC transport configuration (path, credentials, byte caps,
+   * and response correlation verification).
+   */
+  http?: HttpOptions | undefined
+
+  /**
+   * Persist client context in `localStorage`. Defaults to `true`.
+   * Set `false` for cookie-only stateless sessions.
+   */
+  persistContext?: boolean | undefined
+
+  /**
+   * Default call options merged beneath per-call options in `call()` and
+   * `void()`.
+   */
+  defaultCallOptions?: Partial<CallOptions> | undefined
 }
 
 export type ProxyMethodCall = { [key: string]: ProxyMethodCall } & (<
@@ -164,6 +255,8 @@ export class Client<
   timeouts: Set<Timeout> = new Set()
 
   private readonly requests = new Set<RequestLifetime>()
+  private activeSubscriptionCommits = 0
+  private readonly subscriptionCommitQueue: Array<() => void> = []
 
   initialized = false
 
@@ -239,13 +332,17 @@ export class Client<
     this.errorHandler = this.options.errorHandler
 
     const storage =
-      typeof localStorage !== 'undefined' ? localStorage : undefined
+      this.options.persistContext === false
+        ? undefined
+        : typeof localStorage !== 'undefined'
+          ? localStorage
+          : undefined
     this.contextManager = new ContextManager(storage)
     this.contextManager.on(ClientEvents.CONTEXT_CHANGED, () =>
       this.emit(ClientEvents.CONTEXT_CHANGED),
     )
 
-    this.clientHttp = new ClientHttp(this)
+    this.clientHttp = new ClientHttp(this, this.options.http)
 
     this.channels.set(NO_CHANNEL, this)
 
@@ -281,9 +378,11 @@ export class Client<
       window.TypeFerry = this
     }
 
-    this.connect().catch(error => {
-      this.logger.connection(LogLevel.ERROR, 'Connection failed', { error })
-    })
+    if (this.options.ws?.autoConnect !== false) {
+      this.connect().catch(error => {
+        this.logger.connection(LogLevel.ERROR, 'Connection failed', { error })
+      })
+    }
 
     const { idlenessTimeout } = this.options
     this.idleTimer = idlenessTimeout
@@ -301,6 +400,71 @@ export class Client<
    */
   reconnect(): void {
     this.visibilityManager.reconnect()
+  }
+
+  /**
+   * Triggers an active `{ t: 'ping' }` liveness probe on the current socket.
+   */
+  probeConnection(force = false): void {
+    this.visibilityManager.probeConnection(force)
+  }
+
+  /**
+   * Returns `true` when at least one channel holds an active event subscription.
+   */
+  hasActiveSubscriptions(): boolean {
+    for (const channel of this.channels.values()) {
+      if (channel.events.size > 0) return true
+    }
+    return false
+  }
+
+  /**
+   * Opens the socket on demand when `autoConnect` is `false`.
+   * @internal
+   */
+  ensureConnected(): void {
+    if (this.clientSocket.ready || this.clientSocket.connecting) return
+    if (this.clientSocket.socket && this.clientSocket.socket.readyState === 0) return
+    this.clientSocket.connect()
+  }
+
+  /**
+   * Closes the socket when `disconnectWhenIdle` is enabled and zero events
+   * remain subscribed.
+   * @internal
+   */
+  handleIdleSocketCheck(): void {
+    if (this.options.ws?.disconnectWhenIdle !== true) return
+    if (this.hasActiveSubscriptions()) return
+    void this.clientSocket.close()
+  }
+
+  /**
+   * Serializes or bounds concurrent `rpc:on` commits according to
+   * `ws.maxConcurrentSubscriptions`.
+   * @internal
+   */
+  async scheduleSubscriptionCommit<T>(task: () => Promise<T>): Promise<T> {
+    const limit = this.options.ws?.maxConcurrentSubscriptions
+    if (limit === undefined || !Number.isSafeInteger(limit) || limit < 1) {
+      return task()
+    }
+
+    if (this.activeSubscriptionCommits >= limit) {
+      await new Promise<void>(resolve => {
+        this.subscriptionCommitQueue.push(resolve)
+      })
+    }
+
+    this.activeSubscriptionCommits += 1
+    try {
+      return await task()
+    } finally {
+      this.activeSubscriptionCommits -= 1
+      const next = this.subscriptionCommitQueue.shift()
+      next?.()
+    }
   }
 
   get isOffline() {
@@ -489,10 +653,11 @@ export class Client<
     params?: unknown,
     options: CallOptions = {},
   ): Promise<void> {
-    if (this.options.beforeDispatch || options.signal) {
-      return this.admittedRequest<void>(method, params, this.normalizeCallOptions(options), 'void')
+    const opts = this.normalizeCallOptions(options)
+    if (this.options.beforeDispatch || opts.signal) {
+      return this.admittedRequest<void>(method, params, opts, 'void')
     }
-    const { http, httpFallback = true } = options
+    const { http, httpFallback } = opts
 
     return new Promise((resolve, reject) => {
       const payload = { method, params }
@@ -587,7 +752,17 @@ export class Client<
   }
 
   private normalizeCallOptions(options?: CallOptions) {
-    return { ...Client.DEFAULT_CALL_OPTIONS, ...options }
+    const merged = {
+      ...Client.DEFAULT_CALL_OPTIONS,
+      ...this.options.defaultCallOptions,
+      ...options,
+    }
+    // Under lazy WebSocket mode (`autoConnect: false`), HTTP calls must not
+    // deadlock waiting for a WebSocket initialization handshake.
+    if (merged.http && this.options.ws?.autoConnect === false) {
+      return { ...merged, ignoreInit: true }
+    }
+    return merged
   }
 
   private async retryCall<R>(

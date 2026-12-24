@@ -305,3 +305,79 @@ it('strips transfer-encoding and relays valid framing for chunked non-101 upgrad
     await close(chunkedBackend);
   }
 });
+
+it('proxies custom ws: true routes with preserveHostHeader and ignores Vite HMR upgrades', async () => {
+  const observedHosts: string[] = [];
+  const backend = createHttpServer();
+  const wss = new (await import('ws')).WebSocketServer({ server: backend, path: '/api/stream' });
+  wss.on('connection', (socket, req) => {
+    observedHosts.push(req.headers.host ?? '');
+    socket.on('message', data => socket.send(`echo:${data.toString()}`));
+  });
+  const backendPort = await listen(backend);
+
+  const { development } = resolveApplicationConfig('/workspace/application', {
+    development: {
+      proxyRoutes: [
+        { pathPrefix: '/api', ws: true, preserveHostHeader: true },
+      ],
+    },
+  });
+
+  const vite = await createViteServer({
+    configFile: false,
+    appType: 'custom',
+    server: {
+      host: '127.0.0.1',
+      port: 0,
+      hmr: false,
+    },
+    plugins: [
+      createTypeFerryDevProxy(backendPort, development.proxyRoutes),
+    ],
+  });
+  await vite.listen();
+
+  const viteAddress = vite.httpServer?.address();
+  if (!viteAddress || typeof viteAddress === 'string') {
+    throw new Error('Missing Vite listener address');
+  }
+
+  try {
+    const reply = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${viteAddress.port}/api/stream`);
+      ws.once('error', reject);
+      ws.once('open', () => ws.send('hello'));
+      ws.once('message', data => {
+        ws.close();
+        resolve(data.toString());
+      });
+    });
+
+    expect(reply).toBe('echo:hello');
+    expect(observedHosts).toEqual([`127.0.0.1:${viteAddress.port}`]);
+
+    // Vite HMR upgrades sharing the prefix must not be intercepted by the proxy.
+    const hmrStatus = await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${viteAddress.port}/api/stream`, 'vite-hmr');
+      const timer = setTimeout(() => {
+        ws.terminate();
+        resolve('ignored');
+      }, 150);
+      ws.once('open', () => {
+        clearTimeout(timer);
+        ws.close();
+        resolve('proxied');
+      });
+      ws.once('error', () => {
+        clearTimeout(timer);
+        resolve('ignored');
+      });
+    });
+    expect(hmrStatus).toBe('ignored');
+  } finally {
+    wss.close();
+    await vite.close();
+    await close(backend);
+  }
+});

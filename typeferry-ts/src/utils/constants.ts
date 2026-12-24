@@ -4,6 +4,8 @@ export enum TypeFerryEvents {
 
   COMMIT_PENDING_SUBSCRIPTIONS = 'commit:pending:subscriptions',
   COMMIT_PENDING_UNSUBSCRIPTIONS = 'commit:pending:unsubscriptions',
+  SUBSCRIPTION_READY = 'subscription:ready',
+  SUBSCRIPTION_REJECTED = 'subscription:rejected',
 }
 
 export enum WebSocketEvents {
@@ -38,6 +40,7 @@ export enum ServerEvents {
 
 export enum ClientEvents {
   LOGOUT = 'auth:logout',
+  UNAUTHORIZED = 'unauthorized',
   ERROR = 'error',
   INITIALIZING = 'initializing',
   INITIALIZED = 'initialized',

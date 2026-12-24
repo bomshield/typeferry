@@ -110,9 +110,11 @@ Use these scripts unless the application already has equivalent wrappers:
 }
 ```
 
-`typeferry develop` runs the browser application and watched Node server.
+`typeferry develop` runs the browser application and watched Node server (or
+Vite only with `server: { mode: 'external' }` for non-Node backends).
 Arguments following `--` go to the server. `typeferry build` writes the client
-to `dist/client/` and the server bundle to `dist/server/index.cjs` (externalizing
+to `dist/client/` (or `<outDir>/client/` with `--out-dir <path>`) and, in
+Node mode, the server bundle to `dist/server/index.cjs` (externalizing
 `'vite'`, enabling UTF-8 / `keepNames`, and checking bundle syntax via
 `node --check`); production startup remains application-owned. Use
 `typeferry package-runtime` inside minimal multi-stage container builds to copy

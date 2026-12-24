@@ -58,7 +58,14 @@ export async function runDevelop(
   config: ResolvedApplicationConfig,
   serverArguments: readonly string[],
 ): Promise<void> {
-  await assertRequiredEntryPoints(config)
+  const isExternalServer = config.server.mode === 'external'
+  if (isExternalServer && serverArguments.length > 0) {
+    throw new Error(
+      'Server arguments cannot be passed when server.mode is "external"',
+    )
+  }
+
+  await assertRequiredEntryPoints(config, { includeServer: !isExternalServer })
 
   const logStream = createWriteStream(path.join(config.root, 'dev.log'), {
     flags: 'w',
@@ -66,8 +73,12 @@ export async function runDevelop(
   logStream.write(`--- started ${new Date().toISOString()} ---\n`)
 
   const vite = await startVite(config)
-  const backendCompiler = await startBackendCompiler(config)
-  const backend = startBackend(config, serverArguments, logStream)
+  const backendCompiler = isExternalServer
+    ? undefined
+    : await startBackendCompiler(config)
+  const backend = isExternalServer
+    ? undefined
+    : startBackend(config, serverArguments, logStream)
   process.stdout.write(
     formatDevelopStartupBanner(config.development.clientPort),
   )
@@ -81,11 +92,14 @@ export async function runDevelop(
       'develop',
       `received ${signal}; shutting down\n`,
     )
-    await Promise.all([
-      stopProcess({ name: 'backend', process: backend }, logStream),
-      backendCompiler.dispose(),
-      vite.close(),
-    ])
+    const tasks: Promise<unknown>[] = [vite.close()]
+    if (backend !== undefined) {
+      tasks.push(stopProcess({ name: 'backend', process: backend }, logStream))
+    }
+    if (backendCompiler !== undefined) {
+      tasks.push(backendCompiler.dispose())
+    }
+    await Promise.all(tasks)
     logStream.end()
   }
 
@@ -97,7 +111,7 @@ export async function runDevelop(
     })
   }
 
-  backend.once('exit', code => {
+  backend?.once('exit', code => {
     if (!shuttingDown && code !== 0) {
       void shutdown(`backend exit ${code ?? 'unknown'}`).then(() => {
         process.exit(code ?? 1)

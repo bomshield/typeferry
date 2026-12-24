@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   findDevelopmentProxyRoute,
+  findWebSocketProxyRoute,
   formatRawHttpHead,
   isTypeFerryWebSocketUpgradePath,
   rewriteProxyHeaders,
@@ -108,6 +109,42 @@ describe("TypeFerry development proxy", () => {
     expect(isTypeFerryWebSocketUpgradePath("/typeferry-ws-extra")).toBe(false);
     expect(isTypeFerryWebSocketUpgradePath("/typeferry-ws/nested")).toBe(false);
     expect(isTypeFerryWebSocketUpgradePath(undefined)).toBe(false);
+  });
+
+  it("matches ws-enabled proxy routes at segment boundaries and host allowlists", () => {
+    const { development } = resolveApplicationConfig("/workspace/application", {
+      development: {
+        proxyRoutes: [
+          { pathPrefix: "/api", ws: true, preserveHostHeader: true },
+          { pathPrefix: "/events", ws: true, hostnames: ["app.localhost"] },
+          { pathPrefix: "/static" },
+        ],
+      },
+    });
+
+    expect(
+      findWebSocketProxyRoute("/api/stream?token=1", development.proxyRoutes),
+    ).toMatchObject({ pathPrefix: "/api", preserveHostHeader: true, ws: true });
+    expect(
+      findWebSocketProxyRoute("/apiary", development.proxyRoutes),
+    ).toBeNull();
+    expect(
+      findWebSocketProxyRoute("/static/ws", development.proxyRoutes),
+    ).toBeNull();
+    expect(
+      findWebSocketProxyRoute(
+        "/events/live",
+        development.proxyRoutes,
+        "app.localhost:8000",
+      ),
+    ).toMatchObject({ pathPrefix: "/events", preserveHostHeader: false });
+    expect(
+      findWebSocketProxyRoute(
+        "/events/live",
+        development.proxyRoutes,
+        "other.localhost:8000",
+      ),
+    ).toBeNull();
   });
 
   it("strips CRLF injections across consecutive headers and response lines cleanly", () => {

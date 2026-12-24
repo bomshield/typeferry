@@ -53,6 +53,42 @@ export function findDevelopmentProxyRoute(
 }
 
 /**
+ * Matches an application-configured WebSocket proxy route (`ws: true`) by
+ * complete path segment and optional hostname allowlist.
+ */
+export function findWebSocketProxyRoute(
+  url: string | undefined,
+  routes: readonly ResolvedDevelopmentProxyRoute[],
+  hostHeader?: string,
+): ResolvedDevelopmentProxyRoute | null {
+  if (url === undefined) return null;
+
+  const pathname = url.split("?", 1)[0];
+  const hostname = parseDevelopmentHostname(hostHeader);
+
+  return (
+    routes.find(
+      (route) =>
+        route.ws &&
+        (route.hostnames === undefined ||
+          (hostname !== null && route.hostnames.includes(hostname))) &&
+        (pathname === route.pathPrefix ||
+          pathname?.startsWith(`${route.pathPrefix}/`) === true),
+    ) ?? null
+  );
+}
+
+function isViteHmrUpgrade(request: IncomingMessage): boolean {
+  const protocol = request.headers["sec-websocket-protocol"];
+  if (typeof protocol === "string") {
+    return protocol
+      .split(",")
+      .some((token) => token.trim().toLowerCase() === "vite-hmr");
+  }
+  return false;
+}
+
+/**
  * Identifies TypeFerry WebSocket upgrade requests without intercepting Vite
  * HMR or unrelated WebSocket paths.
  */
@@ -107,11 +143,31 @@ export function createTypeFerryDevProxy(
       server.httpServer?.on(
         "upgrade",
         (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-          if (!isTypeFerryWebSocketUpgradePath(request.url)) {
+          if (isViteHmrUpgrade(request)) {
             return;
           }
 
-          proxyWebSocketUpgrade(request, socket, head, backendPort);
+          if (isTypeFerryWebSocketUpgradePath(request.url)) {
+            proxyWebSocketUpgrade(request, socket, head, backendPort, true);
+            return;
+          }
+
+          const route = findWebSocketProxyRoute(
+            request.url,
+            routes,
+            request.headers.host,
+          );
+          if (route === null) {
+            return;
+          }
+
+          proxyWebSocketUpgrade(
+            request,
+            socket,
+            head,
+            backendPort,
+            route.preserveHostHeader,
+          );
         },
       );
     },
@@ -208,13 +264,16 @@ function proxyWebSocketUpgrade(
   clientSocket: Duplex,
   head: Buffer,
   backendPort: number,
+  preserveHostHeader: boolean,
 ): void {
   const upstreamRequest = createHttpRequest({
     hostname: LOOPBACK_BACKEND_HOST,
     port: backendPort,
     method: clientRequest.method ?? "GET",
     path: clientRequest.url ?? TYPEFERRY_WS_PATH,
-    headers: clientRequest.headers,
+    headers: preserveHostHeader
+      ? clientRequest.headers
+      : { ...clientRequest.headers, host: `localhost:${backendPort}` },
   });
 
   let upgraded = false;

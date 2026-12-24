@@ -4,9 +4,11 @@ For a new TypeScript app, use a verified GitHub Release archive from
 `bomshield/typeferry`. Match Node and npm to its manifest. The reference
 template pins a specific archive and uses development credentials and memory storage.
 
-For the conventional layout, start with `client/index.html` and `server/index.ts`.
+For the conventional layout, start with `client/index.html` and `server/index.ts`
+(or set `server: { mode: 'external' }` for non-Node backends).
 The `@/` alias starts at the app root. Put portable schemas in `common/`.
-Use the app scripts for `typeferry develop` and `typeferry build`. Add
+Use the app scripts for `typeferry develop` and `typeferry build` (passing
+`--out-dir <dir>` for isolated staging builds). Add
 `defineConfig` from `typeferry/config` only for supported overrides.
-Check the web output in `dist/client/` and `dist/server/index.cjs`.
+Check the web output in `dist/client/` (and `dist/server/index.cjs` for Node backends).
 Verify runtime dependencies, readiness and WebSocket upgrades before deployment.

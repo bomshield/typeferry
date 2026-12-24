@@ -7,5 +7,9 @@ channel in `shouldSubscribe`. If access can change mid-session, use
 that event/channel membership. Subscribe again after access returns.
 
 After a successful write, call `server.channel(ownerId).emit(event, payload)`.
-Derive the owner on the server. Refresh authoritative data on notification
-and reconnect. Test denied subscriptions and revocation while connected.
+Derive the owner on the server. Refresh authoritative data on notification,
+`TypeFerryEvents.SUBSCRIPTION_READY`, and reconnect. Handle
+`TypeFerryEvents.SUBSCRIPTION_REJECTED` when `rpc:on` denies or fails. Set
+`ws.maxConcurrentSubscriptions: 1` when backend socket limits require
+serialized channel registrations. Test denied subscriptions and revocation while
+connected.

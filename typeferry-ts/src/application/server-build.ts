@@ -14,6 +14,7 @@ const executeFile = promisify(execFile)
  */
 export function createServerBuildOptions(
   config: ResolvedApplicationConfig,
+  outputDir: string = config.paths.output,
 ): BuildOptions {
   const external = Array.from(
     new Set(['vite', ...config.build.server.external]),
@@ -29,8 +30,7 @@ export function createServerBuildOptions(
     format: 'cjs',
     keepNames: true,
     outfile: path.join(
-      config.root,
-      config.paths.output,
+      path.resolve(config.root, outputDir),
       'server',
       'index.cjs',
     ),

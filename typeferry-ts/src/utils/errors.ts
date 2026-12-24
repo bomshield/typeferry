@@ -16,6 +16,48 @@ export class SchemaValidationError extends Error {
 }
 
 /**
+ * Structured error raised when an RPC endpoint returns a `Presentation`-encoded
+ * `{ type: 'error', ... }` envelope on HTTP 200 or non-200 status codes.
+ */
+export class ClientRpcError extends Error {
+  readonly type = 'error' as const
+  readonly code: string | number
+  readonly status?: number | undefined
+  readonly errors?: readonly unknown[] | undefined
+
+  constructor(
+    message: string,
+    code: string | number = 'rpc_error',
+    options?: {
+      readonly status?: number | undefined
+      readonly errors?: readonly unknown[] | undefined
+    },
+  ) {
+    super(message)
+    this.name = 'ClientRpcError'
+    this.code = code
+    if (options?.status !== undefined) {
+      this.status = options.status
+    }
+    if (options?.errors !== undefined) {
+      this.errors = options.errors
+    }
+  }
+}
+
+/**
+ * Error raised when a client RPC request exceeds its configured timeout budget.
+ */
+export class ClientTimeoutError extends Error {
+  readonly code = 'timeout' as const
+
+  constructor(message = 'TypeFerry: Request timed out') {
+    super(message)
+    this.name = 'ClientTimeoutError'
+  }
+}
+
+/**
  * Error raised when an in-flight RPC rejects because its underlying client
  * socket closed or was retired before a response arrived.
  */

@@ -21,6 +21,16 @@ export type BrowserName = "chromium" | "firefox" | "webkit";
 export type ApplicationTestConfig = VitestConfig;
 export type ApplicationTestProjectConfiguration = TestProjectConfiguration;
 
+export type ServerMode = 'node' | 'external';
+
+/**
+ * Selects whether TypeFerry manages a Node.js server bundle or delegates the
+ * backend process to an external runtime (such as Python or Go).
+ */
+export interface ServerConfig {
+  readonly mode?: ServerMode | undefined;
+}
+
 export interface DevelopmentProxyRoute {
   readonly pathPrefix: string;
   /**
@@ -29,6 +39,10 @@ export interface DevelopmentProxyRoute {
   readonly hostnames?: readonly string[] | undefined;
   readonly preserveHostHeader?: boolean | undefined;
   readonly rewriteLocalhostCookies?: boolean | undefined;
+  /**
+   * Proxy WebSocket upgrades matching this route prefix to `development.serverPort`.
+   */
+  readonly ws?: boolean | undefined;
 }
 
 export interface ResolvedDevelopmentProxyRoute {
@@ -39,6 +53,7 @@ export interface ResolvedDevelopmentProxyRoute {
   readonly hostnames?: readonly string[] | undefined;
   readonly preserveHostHeader: boolean;
   readonly rewriteLocalhostCookies: boolean;
+  readonly ws: boolean;
 }
 
 export type ApplicationTarget = 'web' | 'ios';
@@ -209,16 +224,20 @@ export interface MigrationsConfig {
   readonly symbol?: string | undefined;
 }
 
+export type PwaRevisionStrategy = 'git' | 'content';
+
 export interface PwaBuildConfig {
   readonly enabled?: boolean | undefined;
   readonly entry?: string | undefined;
   readonly outfile?: string | undefined;
   readonly targets?: readonly ApplicationTarget[] | undefined;
+  readonly revision?: PwaRevisionStrategy | undefined;
   readonly revisionDefine?: string | undefined;
   readonly warmUrlsDefine?: string | undefined;
   readonly warmUrls?: {
     readonly extra?: readonly string[] | undefined;
     readonly rootAssetPatterns?: readonly RegExp[] | undefined;
+    readonly assetPatterns?: readonly RegExp[] | undefined;
     readonly cssAssetExtensions?: readonly string[] | undefined;
     readonly excludePatterns?: readonly (string | RegExp)[] | undefined;
   } | undefined;
@@ -226,6 +245,7 @@ export interface PwaBuildConfig {
 
 export interface TypeFerryConfig {
   readonly application?: ApplicationIdentity | undefined;
+  readonly server?: ServerConfig | undefined;
   readonly client?: {
     readonly targets?: { readonly ios?: IosApplicationTarget | undefined } | undefined;
     readonly targetAliases?: readonly ClientTargetAlias[] | undefined;
@@ -271,6 +291,9 @@ export interface TypeFerryConfig {
 
 export interface ResolvedApplicationConfig {
   readonly application?: ApplicationIdentity;
+  readonly server: {
+    readonly mode: ServerMode;
+  };
   readonly client: {
     readonly targets: { readonly ios?: IosApplicationTarget };
     readonly targetAliases: readonly ClientTargetAlias[];
@@ -302,11 +325,13 @@ export interface ResolvedApplicationConfig {
       readonly entry: string;
       readonly outfile: string;
       readonly targets: readonly ApplicationTarget[];
+      readonly revision: PwaRevisionStrategy;
       readonly revisionDefine: string;
       readonly warmUrlsDefine: string;
       readonly warmUrls: {
         readonly extra?: readonly string[];
         readonly rootAssetPatterns?: readonly RegExp[];
+        readonly assetPatterns?: readonly RegExp[];
         readonly cssAssetExtensions?: readonly string[];
         readonly excludePatterns?: readonly (string | RegExp)[];
       };
@@ -375,6 +400,7 @@ const proxyRouteSchema = z
       .min(1).optional(),
     preserveHostHeader: z.boolean().optional(),
     rewriteLocalhostCookies: z.boolean().optional(),
+    ws: z.boolean().optional(),
   })
   .strict();
 const extensionsSchema = z
@@ -504,11 +530,15 @@ const hooksSchema = z
     prePush: z.array(hookCommandSchema).optional(),
   })
   .strict();
+const serverModeSchema = z.enum(['node', 'external']);
 const configSchema = z
   .object({
     application: z.object({
       id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z][a-zA-Z0-9-]*)+$/u),
       name: z.string().trim().min(1),
+    }).strict().optional(),
+    server: z.object({
+      mode: serverModeSchema.optional(),
     }).strict().optional(),
     client: z.object({
       targets: z.object({ ios: z.object({
@@ -574,12 +604,14 @@ const configSchema = z
             entry: z.string().min(1).optional(),
             outfile: z.string().min(1).optional(),
             targets: z.array(z.enum(["web", "ios"])).optional(),
+            revision: z.enum(["git", "content"]).optional(),
             revisionDefine: z.string().min(1).optional(),
             warmUrlsDefine: z.string().min(1).optional(),
-              warmUrls: z
+            warmUrls: z
               .object({
                 extra: z.array(z.string().min(1)).optional(),
                 rootAssetPatterns: z.array(z.instanceof(RegExp)).optional(),
+                assetPatterns: z.array(z.instanceof(RegExp)).optional(),
                 cssAssetExtensions: z.array(z.string().min(1)).optional(),
                 excludePatterns: z
                   .array(z.union([z.string().min(1), z.instanceof(RegExp)]))
@@ -691,9 +723,25 @@ const configSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.server?.mode === 'external' &&
+      (value.build?.server?.external?.length ?? 0) > 0
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['build', 'server', 'external'],
+        message:
+          'build.server.external cannot be set when server.mode is "external"',
+      });
+    }
+  });
 
 export const DEFAULT_APPLICATION_CONFIG = {
+  server: {
+    mode: "node" as ServerMode,
+  },
   client: {
     targets: {},
     targetAliases: [] as readonly ClientTargetAlias[],
@@ -716,21 +764,25 @@ export const DEFAULT_APPLICATION_CONFIG = {
         pathPrefix: "/.well-known",
         preserveHostHeader: true,
         rewriteLocalhostCookies: false,
+        ws: false,
       },
       {
         pathPrefix: "/mcp",
         preserveHostHeader: true,
         rewriteLocalhostCookies: false,
+        ws: false,
       },
       {
         pathPrefix: "/oauth",
         preserveHostHeader: true,
         rewriteLocalhostCookies: false,
+        ws: false,
       },
       {
         pathPrefix: "/__h",
         preserveHostHeader: true,
         rewriteLocalhostCookies: true,
+        ws: false,
       },
     ],
   },
@@ -797,6 +849,9 @@ export function resolveApplicationConfig(
   return {
     root: path.resolve(root),
     ...(config.application ? { application: config.application } : {}),
+    server: {
+      mode: config.server?.mode ?? DEFAULT_APPLICATION_CONFIG.server.mode,
+    },
     client: {
       targets: config.client?.targets?.ios
         ? { ios: config.client.targets.ios }
@@ -831,6 +886,7 @@ export function resolveApplicationConfig(
           ...(route.hostnames ? { hostnames: route.hostnames.map(host => host.toLowerCase()) } : {}),
           preserveHostHeader: route.preserveHostHeader ?? false,
           rewriteLocalhostCookies: route.rewriteLocalhostCookies ?? false,
+          ws: route.ws ?? false,
         })),
       ],
     },
@@ -850,6 +906,7 @@ export function resolveApplicationConfig(
               entry: config.build.pwa.entry ?? "client/sw.ts",
               outfile: config.build.pwa.outfile ?? "sw.js",
               targets: config.build.pwa.targets ?? ["web"],
+              revision: config.build.pwa.revision ?? "git",
               revisionDefine: config.build.pwa.revisionDefine ?? "__COMMIT_HASH__",
               warmUrlsDefine:
                 config.build.pwa.warmUrlsDefine ?? "__OFFLINE_SHELL_WARM_URLS__",
@@ -862,6 +919,9 @@ export function resolveApplicationConfig(
                       rootAssetPatterns:
                         config.build.pwa.warmUrls.rootAssetPatterns,
                     }
+                  : {}),
+                ...(config.build.pwa.warmUrls?.assetPatterns
+                  ? { assetPatterns: config.build.pwa.warmUrls.assetPatterns }
                   : {}),
                 ...(config.build.pwa.warmUrls?.cssAssetExtensions
                   ? {
@@ -1209,7 +1269,12 @@ function hasSkipExternalResolveFlag(pluginData: unknown): boolean {
 async function validateServerExternalDependencies(
   config: ResolvedApplicationConfig,
 ): Promise<void> {
-  if (config.build.server.external.length === 0) return;
+  if (
+    config.server.mode === "external" ||
+    config.build.server.external.length === 0
+  ) {
+    return;
+  }
 
   const manifestPath = path.join(config.root, "package.json");
   const manifest = packageManifestSchema.parse(

@@ -128,6 +128,16 @@ The framework does not own the production environment, process supervisor,
 Dockerfile, Compose services, TLS proxy, database, or secret injection. See
 [deployment](deployment.md) for operational requirements.
 
+`typeferry build --out-dir <path>` builds into an isolated relative or
+absolute directory without modifying `dist/` (rejecting the application root
+or any ancestor directory).
+
+With `server: { mode: "external" }`, `typeferry build` and `typeferry develop`
+skip `server/index.ts`, skip esbuild server bundling, and reject non-empty
+`build.server.external`. `development.proxyRoutes` entries with `ws: true`
+proxy matching WebSocket upgrades (never intercepting Vite HMR) alongside
+`/typeferry-ws`.
+
 ### Opt-in PWA offline shell
 
 Applications that want an offline web shell can enable `build.pwa` in
@@ -145,8 +155,10 @@ export default defineConfig({
   build: {
     pwa: {
       enabled: true,
+      revision: "git", // Use "content" to hash built assets for uncommitted local rebuilds
       warmUrls: {
         rootAssetPatterns: [/^pwa-icon-[^/]+\.png$/],
+        assetPatterns: [/^assets\/app-[A-Za-z0-9_-]+\.js$/],
         excludePatterns: [/-(?:cyrillic|greek|vietnamese).*\.woff2$/i],
       },
     },
@@ -430,12 +442,16 @@ Create `typeferry.config.ts` only when a supported default must change:
 import { defineConfig } from "typeferry/config";
 
 export default defineConfig({
+  server: {
+    mode: "node", // Set "external" for Python/Go backends (skips server/index.ts)
+  },
   development: {
     clientPort: 8000,
     serverPort: 8002,
     serverEnvironmentFile: ".env.server",
     proxyRoutes: [
       { pathPrefix: "/api" },
+      { pathPrefix: "/ws", ws: true, preserveHostHeader: true },
       { pathPrefix: "/assets", preserveHostHeader: true },
       {
         pathPrefix: "/blog",

@@ -445,6 +445,7 @@ export async function collectPwaShellWarmUrls(
 export async function buildPwaServiceWorker(
   config: ResolvedApplicationConfig,
   target: ApplicationTarget = 'web',
+  outputDir: string = config.paths.output,
 ): Promise<void> {
   const pwa = config.build.pwa
   if (!pwa || !pwa.enabled) {
@@ -455,7 +456,10 @@ export async function buildPwaServiceWorker(
     return
   }
 
-  const clientOutputDir = path.join(config.root, config.paths.output, 'client')
+  const clientOutputDir = path.join(
+    path.resolve(config.root, outputDir),
+    'client',
+  )
   const entry = await resolveRealContainedPath(
     config.root,
     pwa.entry,
@@ -472,6 +476,9 @@ export async function buildPwaServiceWorker(
     ...(pwa.warmUrls.rootAssetPatterns
       ? { rootAssetPatterns: pwa.warmUrls.rootAssetPatterns }
       : {}),
+    ...(pwa.warmUrls.assetPatterns
+      ? { assetPatterns: pwa.warmUrls.assetPatterns }
+      : {}),
     ...(pwa.warmUrls.cssAssetExtensions
       ? { cssAssetExtensions: pwa.warmUrls.cssAssetExtensions }
       : {}),
@@ -479,9 +486,12 @@ export async function buildPwaServiceWorker(
       ? { excludePatterns: pwa.warmUrls.excludePatterns }
       : {}),
   })
-  const revision = await resolveBuildRevision(config.root, {
-    allowFallback: true,
-  })
+  const revision =
+    pwa.revision === 'content'
+      ? await computeContentRevision(clientOutputDir, warmUrls)
+      : await resolveBuildRevision(config.root, {
+          allowFallback: true,
+        })
 
   await build({
     entryPoints: [entry],
