@@ -39,6 +39,7 @@ describe('template toolchain', () => {
         'lint',
         'typecheck',
         'test:browser',
+        'test:e2e',
         'test:integration',
         'test:unit',
       ]),
@@ -88,6 +89,7 @@ describe('template toolchain', () => {
       'lint:fix': 'typeferry lint --fix',
       test: 'typeferry test',
       'test:browser': 'typeferry test browser',
+      'test:e2e': 'typeferry test e2e',
       'test:integration': 'typeferry test integration',
       'test:unit': 'typeferry test unit',
     })

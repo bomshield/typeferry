@@ -34,14 +34,16 @@
     "test:unit": "typeferry test unit",
     "test:integration": "typeferry test integration",
     "test:browser": "typeferry test browser",
+    "test:e2e": "typeferry test e2e",
     "test:unit:watch": "typeferry test unit --watch",
     "test:integration:watch": "typeferry test integration --watch",
-    "test:browser:watch": "typeferry test browser --watch"
+    "test:browser:watch": "typeferry test browser --watch",
+    "test:e2e:watch": "typeferry test e2e --watch"
   },
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typeferry": "https://github.com/bomshield/typeferry/releases/download/v0.43.0/typeferry-0.43.0.tgz",
+    "typeferry": "https://github.com/bomshield/typeferry/releases/download/v0.45.0/typeferry-0.45.0.tgz",
     "zod": "4.6.7"
   },
   "devDependencies": {

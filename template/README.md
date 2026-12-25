@@ -81,6 +81,7 @@ npm run develop          # Vite + watched Node backend
 npm run test:unit        # pure/config/store tests
 npm run test:integration # server method + store integration tests
 npm run test:browser     # Chromium React tests
+npm run test:e2e         # Opt-in Playwright E2E tests
 npm run typecheck
 npm run lint
 npm run format:check

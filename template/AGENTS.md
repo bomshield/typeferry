@@ -82,6 +82,9 @@ the manifest, lockfile and affected examples together.
   test setup and store reset hooks.
 - React and DOM tests use `*.browser.spec.tsx` with Vitest Browser and Chromium;
   never add jsdom.
+- Opt-in end-to-end tests use `*.e2e.spec.ts(x)` with `typeferry test e2e`
+  (excluded from bare `typeferry test` by default), optional
+  `test/setup-e2e.ts`, and optional `test/global-setup-e2e.ts`.
 - Design tests before implementation. Run the affected split suite first, then
   `npm run format:check`, `npm run lint`, `npm run typecheck`, both builds, and
   `npm audit --audit-level=low` before committing.
