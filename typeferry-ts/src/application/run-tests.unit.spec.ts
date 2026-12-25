@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { inferTestProjectFromArguments, prepareTestEnvironment } from './run-tests'
+import {
+  DEFAULT_TEST_PROJECTS,
+  inferTestProjectFromArguments,
+  prepareTestEnvironment,
+  resolveTestProjects,
+} from './run-tests'
 
 describe('application test environment', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -32,6 +37,7 @@ describe('application test environment', () => {
     expect(
       inferTestProjectFromArguments(['client/a.browser.spec.tsx']),
     ).toBe('browser')
+    expect(inferTestProjectFromArguments(['client/a.e2e.spec.tsx'])).toBe('e2e')
     expect(
       inferTestProjectFromArguments([
         'server/a.unit.spec.ts',
@@ -40,5 +46,23 @@ describe('application test environment', () => {
     ).toBeUndefined()
     expect(inferTestProjectFromArguments(['test/config/'])).toBeUndefined()
     expect(inferTestProjectFromArguments([])).toBeUndefined()
+  })
+
+  it('excludes e2e from bare runs while selecting explicit or path-matched projects', () => {
+    expect(resolveTestProjects(undefined, [])).toEqual(DEFAULT_TEST_PROJECTS)
+    expect(DEFAULT_TEST_PROJECTS).toEqual(['unit', 'integration', 'browser'])
+    expect(resolveTestProjects('e2e', [])).toEqual(['e2e'])
+    expect(resolveTestProjects(undefined, ['client/flow.e2e.spec.tsx'])).toEqual(
+      ['e2e'],
+    )
+    expect(
+      resolveTestProjects(undefined, [
+        'client/card.browser.spec.tsx',
+        'client/flow.e2e.spec.tsx',
+      ]),
+    ).toEqual(['browser', 'e2e'])
+    expect(resolveTestProjects(undefined, ['client/'])).toEqual(
+      DEFAULT_TEST_PROJECTS,
+    )
   })
 })

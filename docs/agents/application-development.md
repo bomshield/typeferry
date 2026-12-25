@@ -198,9 +198,13 @@ Name tests according to the environment they require:
 | Pure or non-DOM              | `*.unit.spec.ts(x)`        | `typeferry test unit`        |
 | Database/service integration | `*.integration.spec.ts(x)` | `typeferry test integration` |
 | Real browser and React       | `*.browser.spec.tsx`       | `typeferry test browser`     |
+| End-to-end browser journeys  | `*.e2e.spec.ts(x)`         | `typeferry test e2e`         |
 
-Optional setup files are `test/setup-unit.ts`, `test/setup-integration.ts`, and
-`test/setup-browser.ts`. Import Vitest APIs from `typeferry/test`, browser
+Optional setup files are `test/setup-unit.ts`, `test/setup-integration.ts`,
+`test/setup-browser.ts`, `test/setup-e2e.ts`, and `test/global-setup-e2e.ts`
+(or `test.e2e.globalSetup` in `typeferry.config.ts`). Bare `typeferry test`
+excludes `e2e` by default; invoke `typeferry test e2e` or pass `*.e2e.spec.*`
+paths explicitly. Import Vitest APIs from `typeferry/test`, browser
 iframe/gesture helpers from `typeferry/test/browser`, and server/HTTP/MongoDB
 integration harnesses (`createMethodCaller`, `createIntegrationSetup`,
 `getTestMongoUri`) from `typeferry/test/server`. Browser tests also have Vitest

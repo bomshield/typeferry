@@ -21,9 +21,20 @@ function isCiEnvironment(): boolean {
   return Boolean(raw) && raw !== 'false' && raw !== '0'
 }
 
-function resolveBrowserInstanceName(config: ResolvedApplicationConfig): 'chromium' | 'firefox' | 'webkit' {
+function resolveBrowserInstanceName(
+  defaultBrowser: ResolvedApplicationConfig['test']['browser']['browser'],
+): 'chromium' | 'firefox' | 'webkit' {
   const override = process.env['VITEST_BROWSER']?.trim()
-  return override ? parseBrowserName(override) : config.test.browser.browser
+  return override ? parseBrowserName(override) : defaultBrowser
+}
+
+function resolveE2eGlobalSetup(config: ResolvedApplicationConfig): string[] {
+  if (config.test.e2e.globalSetup.length > 0) {
+    return config.test.e2e.globalSetup.map(entry =>
+      path.resolve(config.root, entry),
+    )
+  }
+  return optionalSetup(config.root, 'global-setup-e2e.ts')
 }
 
 export function createTestConfig(
@@ -38,7 +49,17 @@ export function createTestConfig(
   const browserMaxWorkers = isCi
     ? (config.test.browser.maxWorkers ?? config.test.browser.ciMaxWorkers)
     : config.test.browser.maxWorkers
-  const browserName = resolveBrowserInstanceName(config)
+  const browserName = resolveBrowserInstanceName(config.test.browser.browser)
+  const e2eHookTimeout = isCi
+    ? (config.test.e2e.hookTimeout ?? config.test.e2e.ciHookTimeout)
+    : (config.test.e2e.hookTimeout ?? config.test.e2e.timeout)
+  const e2eMaxWorkers = isCi
+    ? (config.test.e2e.maxWorkers ?? config.test.e2e.ciMaxWorkers)
+    : config.test.e2e.maxWorkers
+  const e2eBrowserName = resolveBrowserInstanceName(config.test.e2e.browser)
+  const e2eGlobalSetup = resolveE2eGlobalSetup(config)
+  const shouldForceExitInCi =
+    config.test.browser.ciExitOnComplete || config.test.e2e.ciExitOnComplete
 
   const testConfig: ApplicationTestConfig = {
     configFile: false,
@@ -46,7 +67,7 @@ export function createTestConfig(
     resolve: { alias },
     test: {
       teardownTimeout: config.test.teardownTimeout,
-      ...(isCi && config.test.browser.ciExitOnComplete
+      ...(isCi && shouldForceExitInCi
         ? { reporters: ['default', new BrowserCiCompletionReporter()] }
         : {}),
       projects: [
@@ -112,6 +133,40 @@ export function createTestConfig(
               `${projectRoots}/**/*.browser.spec.tsx`,
             ],
             setupFiles: optionalSetup(config.root, 'setup-browser.ts'),
+          },
+        },
+        {
+          plugins: [react(), tailwindcss()],
+          resolve: {
+            alias: {
+              ...alias,
+              react: path.join(config.root, 'node_modules', 'react'),
+              'react-dom': path.join(config.root, 'node_modules', 'react-dom'),
+            },
+          },
+          test: {
+            name: 'e2e',
+            fileParallelism: false,
+            ...(e2eMaxWorkers === undefined ? {} : { maxWorkers: e2eMaxWorkers }),
+            env: { NODE_ENV: process.env['NODE_ENV'] ?? 'test' },
+            globals: true,
+            testTimeout: config.test.e2e.timeout,
+            hookTimeout: e2eHookTimeout,
+            browser: {
+              enabled: true,
+              headless: true,
+              instances: [{ browser: e2eBrowserName }],
+              provider: playwright(),
+              screenshotFailures: false,
+            },
+            include: [
+              `${projectRoots}/**/*.e2e.spec.ts`,
+              `${projectRoots}/**/*.e2e.spec.tsx`,
+            ],
+            setupFiles: optionalSetup(config.root, 'setup-e2e.ts'),
+            ...(e2eGlobalSetup.length > 0
+              ? { globalSetup: e2eGlobalSetup }
+              : {}),
           },
         },
       ],

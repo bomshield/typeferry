@@ -240,15 +240,20 @@ typeferry test
 typeferry test unit
 typeferry test integration
 typeferry test browser
+typeferry test e2e
 typeferry test unit --watch
 typeferry test unit -- server/example.unit.spec.ts
 ```
 
-| Project     | Discovery pattern          | Runtime behavior                                            |
-| ----------- | -------------------------- | ----------------------------------------------------------- |
-| Unit        | `*.unit.spec.ts(x)`        | Serial pure and non-DOM tests with decorator transform      |
-| Integration | `*.integration.spec.ts(x)` | Serial execution, decorator transform, configurable timeout |
-| Browser     | `*.browser.spec.ts(x)`     | Serial Playwright browser tests with React and Tailwind     |
+| Project     | Discovery pattern          | Runtime behavior                                                |
+| ----------- | -------------------------- | --------------------------------------------------------------- |
+| Unit        | `*.unit.spec.ts(x)`        | Serial pure and non-DOM tests with decorator transform          |
+| Integration | `*.integration.spec.ts(x)` | Serial execution, decorator transform, configurable timeout     |
+| Browser     | `*.browser.spec.ts(x)`     | Serial Playwright browser tests with React and Tailwind         |
+| E2E         | `*.e2e.spec.ts(x)`         | Opt-in Playwright browser tests with optional `globalSetup`     |
+
+Bare `typeferry test` runs `unit`, `integration`, and `browser` by default;
+`e2e` runs via `typeferry test e2e` or by passing `*.e2e.spec.*` paths.
 
 The launcher sets `NODE_ENV=test` when the application has not supplied an
 explicit value, matching Vitest's CLI convention without replacing a custom
@@ -260,6 +265,8 @@ application setup in:
 - `test/setup-unit.ts`
 - `test/setup-integration.ts`
 - `test/setup-browser.ts`
+- `test/setup-e2e.ts`
+- `test/global-setup-e2e.ts` (or configure `test.e2e.globalSetup`)
 
 Import the test API through TypeFerry instead of depending on a hoisted
 transitive Vitest installation:

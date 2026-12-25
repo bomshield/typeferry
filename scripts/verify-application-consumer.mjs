@@ -49,6 +49,7 @@ async function main() {
     await verifyWave1Ergonomics(applicationRoot)
     await verifyTypecheckOrchestration(applicationRoot)
     await verifyBrowserDeclarationIsolation(applicationRoot)
+    await verifyE2eTestProject(applicationRoot)
 
     for (const scriptName of ['build', 'test']) {
       const result = runWithEnv('npm', ['run', scriptName], applicationRoot, cleanNoticeEnv, true)
@@ -827,6 +828,63 @@ async function verifyBrowserDeclarationIsolation(applicationRoot) {
     await rm(strictTsconfigPath, { force: true })
     await rm(strictClientEntryPath, { force: true })
     await rm(strictReactAmbientPath, { force: true })
+  }
+}
+
+async function verifyE2eTestProject(applicationRoot) {
+  const globalSetupPath = path.join(applicationRoot, 'test/global-setup-e2e.ts')
+  const specPath = path.join(applicationRoot, 'client/smoke.e2e.spec.tsx')
+  const teardownMarkerPath = path.join(applicationRoot, 'test/.e2e-teardown-ran')
+
+  await mkdir(path.dirname(globalSetupPath), { recursive: true })
+  await mkdir(path.dirname(specPath), { recursive: true })
+
+  await writeFile(
+    globalSetupPath,
+    [
+      "import { writeFileSync } from 'node:fs'",
+      "import path from 'node:path'",
+      '',
+      'export function setup(project: { provide: (key: string, value: string) => void }): () => void {',
+      "  project.provide('e2eToken', 'ready')",
+      '  return () => {',
+      `    writeFileSync(path.resolve(${JSON.stringify(teardownMarkerPath)}), 'done', 'utf8')`,
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  )
+
+  await writeFile(
+    specPath,
+    [
+      "import { expect, inject, it } from 'typeferry/test'",
+      '',
+      "it('runs e2e specs in Chromium with globalSetup context', () => {",
+      "  expect(inject('e2eToken')).toBe('ready')",
+      "  expect(typeof document).toBe('object')",
+      '})',
+      '',
+    ].join('\n'),
+  )
+
+  try {
+    // Bare `typeferry test` excludes `e2e` so globalSetup and teardown do not run.
+    run('npx', ['typeferry', 'test'], applicationRoot)
+    assert.equal(existsSync(teardownMarkerPath), false)
+
+    // Explicit `typeferry test e2e` executes globalSetup, Chromium spec, and teardown.
+    run('npx', ['typeferry', 'test', 'e2e'], applicationRoot)
+    assert.equal(existsSync(teardownMarkerPath), true)
+    await rm(teardownMarkerPath, { force: true })
+
+    // Passing a `*.e2e.spec.*` path directly infers the `e2e` project.
+    run('npx', ['typeferry', 'test', '--', 'client/smoke.e2e.spec.tsx'], applicationRoot)
+    assert.equal(existsSync(teardownMarkerPath), true)
+  } finally {
+    await rm(globalSetupPath, { force: true })
+    await rm(specPath, { force: true })
+    await rm(teardownMarkerPath, { force: true })
   }
 }
 

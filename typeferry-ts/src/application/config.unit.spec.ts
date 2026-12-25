@@ -62,6 +62,16 @@ describe("application configuration", () => {
           ciMaxWorkers: 1,
           ciExitOnComplete: false,
         },
+        e2e: {
+          browser: "webkit",
+          timeout: 60_000,
+          hookTimeout: 45_000,
+          ciHookTimeout: 150_000,
+          maxWorkers: 1,
+          ciMaxWorkers: 1,
+          ciExitOnComplete: false,
+          globalSetup: "test/global-setup-e2e.ts",
+        },
       },
       client: {
         targetAliases: [
@@ -115,6 +125,16 @@ describe("application configuration", () => {
           maxWorkers: 2,
           ciMaxWorkers: 1,
           ciExitOnComplete: false,
+        },
+        e2e: {
+          browser: "webkit",
+          timeout: 60_000,
+          hookTimeout: 45_000,
+          ciHookTimeout: 150_000,
+          maxWorkers: 1,
+          ciMaxWorkers: 1,
+          ciExitOnComplete: false,
+          globalSetup: ["test/global-setup-e2e.ts"],
         },
       },
       typecheck: {

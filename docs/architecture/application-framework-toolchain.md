@@ -258,6 +258,7 @@ typeferry test
 typeferry test unit
 typeferry test integration
 typeferry test browser
+typeferry test e2e
 typeferry test unit --watch
 ```
 
@@ -268,6 +269,9 @@ The projects preserve the established conventions:
   transformation, and current timeouts.
 - `*.browser.spec.ts(x)` runs in headless Playwright Chromium with React and
   Tailwind processing.
+- `*.e2e.spec.ts(x)` runs in the opt-in Playwright `e2e` project with optional
+  `test/setup-e2e.ts` and `test/global-setup-e2e.ts` (or `test.e2e.globalSetup`)
+  and is excluded from bare `typeferry test` by default.
 - Discovery covers `client/`, `common/`, `server/`, and `test/`.
 - Application setup modules augment mandatory framework behavior.
 

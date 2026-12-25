@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BrowserCiCompletionReporter } from './browser-ci-reporter'
@@ -100,14 +104,14 @@ describe('application tool configuration', () => {
     ])
   })
 
-  it('creates named unit, integration, and browser projects with decorator and CI defaults', () => {
+  it('creates named unit, integration, browser, and e2e projects with decorator and CI defaults', () => {
     vi.stubEnv('CI', '')
     const testConfig = createTestConfig(config)
     const projects = testConfig.test?.projects
 
     expect(testConfig.test?.teardownTimeout).toBe(5_000)
     expect(testConfig.test?.reporters).toBeUndefined()
-    expect(projects).toHaveLength(3)
+    expect(projects).toHaveLength(4)
     expect(projects).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -130,6 +134,18 @@ describe('application tool configuration', () => {
         }),
         expect.objectContaining({
           test: expect.objectContaining({ name: 'browser', fileParallelism: false }),
+        }),
+        expect.objectContaining({
+          test: expect.objectContaining({
+            name: 'e2e',
+            fileParallelism: false,
+            testTimeout: 30_000,
+            hookTimeout: 30_000,
+            include: [
+              '{client,common,server,test}/**/*.e2e.spec.ts',
+              '{client,common,server,test}/**/*.e2e.spec.tsx',
+            ],
+          }),
         }),
       ]),
     )
@@ -155,11 +171,77 @@ describe('application tool configuration', () => {
             }),
           }),
         }),
+        expect.objectContaining({
+          test: expect.objectContaining({
+            name: 'e2e',
+            maxWorkers: 1,
+            hookTimeout: 90_000,
+            browser: expect.objectContaining({
+              instances: [{ browser: 'webkit' }],
+            }),
+          }),
+        }),
       ]),
     )
 
     vi.stubEnv('VITEST_BROWSER', 'safari')
     expect(() => createTestConfig(config)).toThrow()
+  })
+
+  it('resolves explicit and auto-discovered e2e setup and globalSetup files', () => {
+    const tempRoot = mkdtempSync(path.join(os.tmpdir(), 'typeferry-e2e-cfg-'))
+    try {
+      mkdirSync(path.join(tempRoot, 'test'), { recursive: true })
+      const setupE2e = path.join(tempRoot, 'test', 'setup-e2e.ts')
+      const globalSetupE2e = path.join(tempRoot, 'test', 'global-setup-e2e.ts')
+      writeFileSync(setupE2e, '')
+      writeFileSync(globalSetupE2e, '')
+
+      const autoConfig = resolveApplicationConfig(tempRoot)
+      const autoE2e = (createTestConfig(autoConfig).test?.projects ?? []).find(
+        project =>
+          typeof project === 'object' &&
+          project !== null &&
+          !(project instanceof Promise) &&
+          project.test?.name === 'e2e',
+      )
+      expect(autoE2e).toMatchObject({
+        test: {
+          setupFiles: [setupE2e],
+          globalSetup: [globalSetupE2e],
+        },
+      })
+
+      const explicitConfig = resolveApplicationConfig(tempRoot, {
+        test: {
+          e2e: {
+            globalSetup: ['test/custom-global.ts'],
+          },
+        },
+      })
+      const explicitE2e = (
+        createTestConfig(explicitConfig).test?.projects ?? []
+      ).find(
+        project =>
+          typeof project === 'object' &&
+          project !== null &&
+          !(project instanceof Promise) &&
+          project.test?.name === 'e2e',
+      )
+      expect(explicitE2e).toMatchObject({
+        test: {
+          globalSetup: [path.join(tempRoot, 'test', 'custom-global.ts')],
+        },
+      })
+
+      expect(() =>
+        resolveApplicationConfig(tempRoot, {
+          test: { e2e: { globalSetup: '../outside.ts' } },
+        }),
+      ).toThrow()
+    } finally {
+      rmSync(tempRoot, { force: true, recursive: true })
+    }
   })
 
   it('applies typed application extensions after framework defaults', () => {

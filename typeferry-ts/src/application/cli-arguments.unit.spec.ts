@@ -105,6 +105,18 @@ describe('application CLI arguments', () => {
       testArguments: [],
       watch: true,
     })
+    expect(parseCliArguments(['test', 'e2e'])).toEqual({
+      command: 'test',
+      project: 'e2e',
+      testArguments: [],
+      watch: false,
+    })
+    expect(parseCliArguments(['test', 'e2e', '--watch'])).toEqual({
+      command: 'test',
+      project: 'e2e',
+      testArguments: [],
+      watch: true,
+    })
     expect(
       parseCliArguments([
         'test',
@@ -177,7 +189,7 @@ describe('application CLI arguments', () => {
     expect(() => parseCliArguments(['--help', 'extra'])).toThrow(/Unexpected help arguments/u)
     expect(() => parseCliArguments(['-h', 'extra'])).toThrow(/Unexpected help arguments/u)
     expect(() => parseCliArguments(['deploy'])).toThrow(/Unknown command/u)
-    expect(() => parseCliArguments(['test', 'e2e'])).toThrow(
+    expect(() => parseCliArguments(['test', 'unknown'])).toThrow(
       /Unknown test project/u,
     )
     expect(() => parseCliArguments(['test', '--', '--watch'])).not.toThrow()

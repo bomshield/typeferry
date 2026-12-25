@@ -284,6 +284,16 @@ export interface TypeFerryConfig {
       readonly ciMaxWorkers?: number | undefined;
       readonly ciExitOnComplete?: boolean | undefined;
     } | undefined;
+    readonly e2e?: {
+      readonly browser?: BrowserName | undefined;
+      readonly timeout?: number | undefined;
+      readonly hookTimeout?: number | undefined;
+      readonly ciHookTimeout?: number | undefined;
+      readonly maxWorkers?: number | undefined;
+      readonly ciMaxWorkers?: number | undefined;
+      readonly ciExitOnComplete?: boolean | undefined;
+      readonly globalSetup?: string | readonly string[] | undefined;
+    } | undefined;
   } | undefined;
   readonly typecheck?: TypecheckConfig | undefined;
   readonly migrations?: MigrationsConfig | undefined;
@@ -352,6 +362,16 @@ export interface ResolvedApplicationConfig {
       readonly maxWorkers?: number;
       readonly ciMaxWorkers: number;
       readonly ciExitOnComplete: boolean;
+    };
+    readonly e2e: {
+      readonly browser: BrowserName;
+      readonly timeout: number;
+      readonly hookTimeout?: number;
+      readonly ciHookTimeout: number;
+      readonly maxWorkers?: number;
+      readonly ciMaxWorkers: number;
+      readonly ciExitOnComplete: boolean;
+      readonly globalSetup: readonly string[];
     };
   };
   readonly typecheck: {
@@ -649,6 +669,24 @@ const configSchema = z
           })
           .strict()
           .optional(),
+        e2e: z
+          .object({
+            browser: browserNameSchema.optional(),
+            timeout: z.number().int().positive().optional(),
+            hookTimeout: z.number().int().positive().optional(),
+            ciHookTimeout: z.number().int().positive().optional(),
+            maxWorkers: z.number().int().positive().optional(),
+            ciMaxWorkers: z.number().int().positive().optional(),
+            ciExitOnComplete: z.boolean().optional(),
+            globalSetup: z
+              .union([
+                relativeContainedPathSchema,
+                z.array(relativeContainedPathSchema),
+              ])
+              .optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -801,6 +839,14 @@ export const DEFAULT_APPLICATION_CONFIG = {
       browser: "chromium" as BrowserName,
       ciMaxWorkers: 1,
       ciExitOnComplete: true,
+    },
+    e2e: {
+      browser: "chromium" as BrowserName,
+      timeout: 30_000,
+      ciHookTimeout: 90_000,
+      ciMaxWorkers: 1,
+      ciExitOnComplete: true,
+      globalSetup: [] as readonly string[],
     },
   },
   typecheck: {
@@ -970,6 +1016,30 @@ export function resolveApplicationConfig(
         ciExitOnComplete:
           config.test?.browser?.ciExitOnComplete ??
           DEFAULT_APPLICATION_CONFIG.test.browser.ciExitOnComplete,
+      },
+      e2e: {
+        browser:
+          config.test?.e2e?.browser ??
+          DEFAULT_APPLICATION_CONFIG.test.e2e.browser,
+        timeout:
+          config.test?.e2e?.timeout ??
+          DEFAULT_APPLICATION_CONFIG.test.e2e.timeout,
+        ...(config.test?.e2e?.hookTimeout !== undefined
+          ? { hookTimeout: config.test.e2e.hookTimeout }
+          : {}),
+        ciHookTimeout:
+          config.test?.e2e?.ciHookTimeout ??
+          DEFAULT_APPLICATION_CONFIG.test.e2e.ciHookTimeout,
+        ...(config.test?.e2e?.maxWorkers !== undefined
+          ? { maxWorkers: config.test.e2e.maxWorkers }
+          : {}),
+        ciMaxWorkers:
+          config.test?.e2e?.ciMaxWorkers ??
+          DEFAULT_APPLICATION_CONFIG.test.e2e.ciMaxWorkers,
+        ciExitOnComplete:
+          config.test?.e2e?.ciExitOnComplete ??
+          DEFAULT_APPLICATION_CONFIG.test.e2e.ciExitOnComplete,
+        globalSetup: normalizeGlobalSetupPaths(config.test?.e2e?.globalSetup),
       },
     },
     typecheck: {
@@ -1373,17 +1443,29 @@ function withEnvironmentOverrides(config: TypeFerryConfig): TypeFerryConfig {
 
   const rawBrowserOverride = process.env["VITEST_BROWSER"]?.trim();
   if (rawBrowserOverride) {
+    const browserOverride = parseBrowserName(rawBrowserOverride);
     nextConfig = {
       ...nextConfig,
       test: {
         ...nextConfig.test,
         browser: {
           ...nextConfig.test?.browser,
-          browser: parseBrowserName(rawBrowserOverride),
+          browser: browserOverride,
+        },
+        e2e: {
+          ...nextConfig.test?.e2e,
+          browser: browserOverride,
         },
       },
     };
   }
 
   return nextConfig;
+}
+
+function normalizeGlobalSetupPaths(
+  value: string | readonly string[] | undefined,
+): readonly string[] {
+  if (value === undefined) return [];
+  return typeof value === "string" ? [value] : [...value];
 }

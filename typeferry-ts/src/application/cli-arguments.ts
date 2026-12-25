@@ -1,6 +1,6 @@
 import type { ManagedHookName, TypecheckEngine } from './config'
 
-export type TestProjectName = 'unit' | 'integration' | 'browser'
+export type TestProjectName = 'unit' | 'integration' | 'browser' | 'e2e'
 
 /**
  * Native actions carry only the options supported by their command.
@@ -142,6 +142,7 @@ const TEST_PROJECTS = new Set<TestProjectName>([
   'unit',
   'integration',
   'browser',
+  'e2e',
 ])
 
 const MANAGED_HOOKS = new Set<ManagedHookName>([
@@ -154,7 +155,7 @@ const DEFAULT_CLEAN_RELEASES_KEEP = 5
 const POSITIVE_INTEGER_PATTERN = /^[1-9][0-9]*$/u
 
 export const CLI_USAGE =
-  'Usage: typeferry <help|--help|-h|develop [-- server-args...]|build [--target ios] [--out-dir dir]|clean [--cache]|typecheck [--group name]... [--concurrency N] [--files path...]... [--changed [--base ref]] [--staged] [--engine tsc|tsgo] [--no-cache|--incremental] [--fail-fast] [-- tsc-args...]|audit [--skip-node] [--skip-packages] [--max-attempts N]|package-runtime [--source dir] --output dir [--roots-file json] [--root pkg]|smoke client [--dir dir] [--settle-ms ms] [--fatal-heading text]|migrate create <name> [--dir dir] [--import-path spec] [--symbol name]|native <add|sync|open|devices|doctor|run|logs|screenshot|verify-bridge|prepare-release|release|upload|clean-releases> ios [options] [-- xcodebuild-args...]|lint [--fix] [--cache] [-- eslint-args...]|format [--check] [-- prettier-args...]|hooks <install [--force]|uninstall|run <pre-commit|post-commit|pre-push>> [-- hook-args...]|pre-commit [--no-format] [--no-lint] [--no-typecheck]|test [unit|integration|browser] [--watch] [-- vitest-args...]>'
+  'Usage: typeferry <help|--help|-h|develop [-- server-args...]|build [--target ios] [--out-dir dir]|clean [--cache]|typecheck [--group name]... [--concurrency N] [--files path...]... [--changed [--base ref]] [--staged] [--engine tsc|tsgo] [--no-cache|--incremental] [--fail-fast] [-- tsc-args...]|audit [--skip-node] [--skip-packages] [--max-attempts N]|package-runtime [--source dir] --output dir [--roots-file json] [--root pkg]|smoke client [--dir dir] [--settle-ms ms] [--fatal-heading text]|migrate create <name> [--dir dir] [--import-path spec] [--symbol name]|native <add|sync|open|devices|doctor|run|logs|screenshot|verify-bridge|prepare-release|release|upload|clean-releases> ios [options] [-- xcodebuild-args...]|lint [--fix] [--cache] [-- eslint-args...]|format [--check] [-- prettier-args...]|hooks <install [--force]|uninstall|run <pre-commit|post-commit|pre-push>> [-- hook-args...]|pre-commit [--no-format] [--no-lint] [--no-typecheck]|test [unit|integration|browser|e2e] [--watch] [-- vitest-args...]>'
 
 export function parseCliArguments(arguments_: readonly string[]): CliArguments {
   const [command, ...rest] = arguments_

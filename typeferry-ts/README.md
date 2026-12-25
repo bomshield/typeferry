@@ -93,8 +93,9 @@ declaratively through `typeferry.config.ts`. `typeferry package-runtime` copies
 configured runtime server dependencies into an isolated directory for container
 builds.
 
-`typeferry test unit`, `typeferry test integration`, and
-`typeferry test browser` select one project. Add `--watch` for watch mode.
+`typeferry test unit`, `typeferry test integration`, `typeferry test browser`,
+and `typeferry test e2e` select one project (`e2e` is excluded from bare
+`typeferry test` by default). Add `--watch` for watch mode.
 Tests can import Vitest through `typeferry/test`:
 
 ```ts
