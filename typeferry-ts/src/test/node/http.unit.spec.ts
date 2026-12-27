@@ -40,6 +40,19 @@ describe('HTTP', async () => {
     expect(result).to.be.equals(21)
   })
 
+  it('should resolve a void rpc method called through http to undefined', async () => {
+    let called = false
+
+    test.server.addMethod('void:op', async () => {
+      called = true
+    })
+
+    const result = await test.client.call('void:op', null, { http: true })
+
+    expect(called).to.be.true
+    expect(result).to.be.undefined
+  })
+
   it('should call a protected rpc method and fail authentication using http', async () => {
     await test.client.setContextAndReInit({})
 

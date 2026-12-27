@@ -403,7 +403,22 @@ export class ClientHttp {
             ),
           )
         }
-        if (decoded.type === PayloadType.RESULT && !('result' in decoded)) {
+        const methodMatches =
+          typeof payload.method === 'string' &&
+          decoded.method === payload.method
+        const methodMismatches =
+          decoded.method !== undefined &&
+          typeof payload.method === 'string' &&
+          decoded.method !== payload.method
+        const uuidMatches =
+          typeof payload.uuid === 'string' && decoded.uuid === payload.uuid
+        const isCorrelatedVoidResult =
+          !methodMismatches && (methodMatches || uuidMatches)
+        if (
+          decoded.type === PayloadType.RESULT &&
+          !('result' in decoded) &&
+          !isCorrelatedVoidResult
+        ) {
           return reject(
             new Error('TypeFerry: HTTP RPC result payload is missing result'),
           )

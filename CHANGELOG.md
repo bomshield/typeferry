@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27
+
+- chore(release): prepare TypeScript 0.45.1 GitHub Release
+- fix(client): resolve correlated HTTP RPC `result` envelopes that omit `result` (void methods returning `undefined`) while continuing to reject bare or method-mismatched envelopes under `verifyResponseCorrelation`.
+
 ## 2026-12-24
 
 - chore(release): prepare TypeScript 0.44.0 GitHub Release

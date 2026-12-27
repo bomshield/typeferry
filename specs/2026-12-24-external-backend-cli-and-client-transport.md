@@ -233,8 +233,10 @@ export interface HttpOptions {
   this cap before buffering the full response.
 - `verifyResponseCorrelation`: defaults to `true`. When a decoded response
   contains a correlation `uuid`, reject if it does not match the request `uuid`.
-  Also reject if a `Presentation`-encoded result payload is missing `result` or
-  has an unexpected `type`.
+  Also reject if a `Presentation`-encoded result payload has an unexpected
+  `type`, or omits `result` without matching correlation (`method` or `uuid`,
+  with no mismatched `method`). Correlated void responses omitting `result`
+  resolve to `undefined`.
 
 Export `ClientRpcError` and `ClientTimeoutError` from `typeferry/client`:
 

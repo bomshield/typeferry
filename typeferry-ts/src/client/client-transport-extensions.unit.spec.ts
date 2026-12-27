@@ -250,6 +250,56 @@ describe('Client transport v0.44.0 extensions', () => {
     await assertion
   })
 
+  it('resolves correlated HTTP RPC void results when result is omitted and rejects method mismatches', async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async (_url, init) => {
+        const request = Presentation.decode<{
+          payload: { uuid: string; method: string }
+        }>(String(init?.body))
+        return new Response(
+          Presentation.encode({
+            type: 'result',
+            uuid: request.payload.uuid,
+            method: request.payload.method,
+          }),
+        )
+      })
+      .mockResolvedValueOnce(
+        new Response(
+          Presentation.encode({
+            type: 'result',
+            method: 'void.withoutUuid',
+          }),
+        ),
+      )
+      .mockImplementationOnce(async (_url, init) => {
+        const request = Presentation.decode<{
+          payload: { uuid: string; method: string }
+        }>(String(init?.body))
+        return new Response(
+          Presentation.encode({
+            type: 'result',
+            uuid: request.payload.uuid,
+            method: 'other.op',
+          }),
+        )
+      })
+
+    const client = track(
+      new Client({
+        backend: 'https://api.example.test',
+        httpFetch: fetchFn,
+        defaultCallOptions: { http: true, httpFallback: false },
+        ws: { autoConnect: false },
+      }),
+    )
+
+    await expect(client.call('void.op', {})).resolves.toBeUndefined()
+    await expect(client.call('void.withoutUuid', {})).resolves.toBeUndefined()
+    await expect(client.call('void.op', {})).rejects.toThrow(/missing result/u)
+  })
+
   it('never touches localStorage when persistContext is false', async () => {
     const storage = {
       getItem: vi.fn(),
