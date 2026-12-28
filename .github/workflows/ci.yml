@@ -15,17 +15,7 @@ on:
       - "scripts/verify-release-package.mjs"
       - "scripts/verify-install-scripts.mjs"
   pull_request:
-    paths:
-      - "typeferry-ts/**"
-      - "typeferry-go/**"
-      - "typeferry-py/**"
-      - "template/**"
-      - "docs/conformance/**"
-      - "PROTOCOL.md"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/release.yml"
-      - "scripts/verify-release-package.mjs"
-      - "scripts/verify-install-scripts.mjs"
+    branches: [main]
 
 permissions:
   contents: read
